@@ -4,9 +4,20 @@ export function chooseChineseVoice(voices) {
     .sort((a, b) => voiceScore(b) - voiceScore(a))[0] || null;
 }
 
+export function chooseEnglishVoice(voices) {
+  return voices.filter(voice => /^en(?:[-_]|$)/i.test(voice.lang || ''))
+    .sort((a, b) => englishVoiceScore(b) - englishVoiceScore(a))[0] || null;
+}
+
 function voiceScore(voice) {
   return (/^(zh[-_]CN|cmn[-_]Hans[-_]CN)$/i.test(voice.lang) ? 50 : 0)
     + (/natural|enhanced|premium|xiaoxiao|xiaoyi|ting.?ting|siri|自然|增强/i.test(voice.name) ? 20 : 0)
+    + (voice.localService ? 5 : 0);
+}
+
+function englishVoiceScore(voice) {
+  return (/^en[-_]US$/i.test(voice.lang) ? 50 : 0)
+    + (/natural|enhanced|premium|siri/i.test(voice.name) ? 20 : 0)
     + (voice.localService ? 5 : 0);
 }
 
@@ -201,9 +212,9 @@ export function createNarrator({ element, manifest, onState = () => {},
       fail(token, 'error', 'recording', '声音加载中断了，检查网络后再试一次。');
     }
   }
-  function speak(text, { slow = false, device = false } = {}) {
+  function speak(text, { slow = false, device = false, lang = 'zh-CN' } = {}) {
     stop();
-    const request = { text: String(text), slow, device };
+    const request = { text: String(text), slow, device, lang: String(lang || 'zh-CN').replace(/_/g, '-') };
     lastRequest = request;
     const token = sequence;
     const clip = clipPath(request.text);
@@ -237,15 +248,18 @@ export function createNarrator({ element, manifest, onState = () => {},
     }
 
     refreshVoices();
-    const voice = chooseChineseVoice(voices);
+    const isEnglish = /^en(?:-|$)/i.test(request.lang);
+    const isChinese = /^(?:zh|cmn)(?:-|$)/i.test(request.lang);
+    const languageName = isEnglish ? '英语' : isChinese ? '中文' : '所选语言';
+    const voice = isEnglish ? chooseEnglishVoice(voices) : isChinese ? chooseChineseVoice(voices) : null;
     if (!synth || !Utterance || !voice) {
-      fail(token, 'unavailable', 'device', '这台设备暂时没有可用的中文朗读。可以在“声音设置”里查看。');
+      fail(token, 'unavailable', 'device', `这台设备暂时没有可用的${languageName}朗读。可以在“声音设置”里查看。`);
       return;
     }
     emit('loading', 'device', '声音正在准备…');
-    const spoken = new Utterance(deviceSpeechText(request.text));
+    const spoken = new Utterance(isChinese ? deviceSpeechText(request.text) : request.text);
     utterance = spoken;
-    spoken.lang = voice.lang || 'zh-CN';
+    spoken.lang = voice.lang || request.lang;
     spoken.voice = voice;
     spoken.rate = slow ? 0.9 : 0.97;
     spoken.pitch = 1;
@@ -259,17 +273,18 @@ export function createNarrator({ element, manifest, onState = () => {},
       }
       const unavailable = ['language-unavailable', 'voice-unavailable', 'synthesis-unavailable'].includes(event.error);
       fail(token, unavailable ? 'unavailable' : 'error', 'device', unavailable
-        ? '手机的中文朗读暂时不可用，可以在“声音设置”里查看。'
+        ? `手机的${languageName}朗读暂时不可用，可以在“声音设置”里查看。`
         : event.error === 'not-allowed' ? '点“再试一次”，让浏览器播放声音。' : '这次没有读出声音，点“再试一次”。');
     };
     timer = setTimer(() => fail(token, 'unavailable', 'device', '手机没有启动朗读，可以在“声音设置”里查看。'), 5000);
     try { if (synth.paused) synth.resume(); synth.speak(spoken); }
-    catch { fail(token, 'unavailable', 'device', '手机的中文朗读暂时不可用，可以在“声音设置”里查看。'); }
+    catch { fail(token, 'unavailable', 'device', `手机的${languageName}朗读暂时不可用，可以在“声音设置”里查看。`); }
   }
   function info() {
     refreshVoices();
     return { recordings: Object.keys(clips).length, provider: manifest.provider, voiceName: manifest.voiceName,
-      deviceVoice: chooseChineseVoice(voices)?.name || null, status: currentState.state };
+      deviceVoice: chooseChineseVoice(voices)?.name || null,
+      englishDeviceVoice: chooseEnglishVoice(voices)?.name || null, status: currentState.state };
   }
   return { speak, stop, prepare, info, retry() { if (lastRequest) speak(lastRequest.text, lastRequest); } };
 }

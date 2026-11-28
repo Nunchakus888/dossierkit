@@ -21,13 +21,15 @@ const requestedRoot = args.length ? resolve(args[1]) : fileURLToPath(new URL('..
 const gameRoot = [requestedRoot, join(requestedRoot, 'dist'), join(requestedRoot, 'public/play/cat-owl')]
   .find(candidate => existsSync(join(candidate, 'app.js')) && existsSync(join(candidate, 'game-data.js')));
 if (!gameRoot) throw new Error('Cannot find app.js and game-data.js under the requested root, dist, or public/play/cat-owl.');
-const [animals, data, voice, manifest] = await Promise.all(
-  ['animals.js', 'game-data.js', 'voice-lines.js', 'voice-manifest.js'].map(file => import(pathToFileURL(join(gameRoot, file)).href)),
+const [animals, data, voice, manifest, english, englishManifest] = await Promise.all(
+  ['animals.js', 'game-data.js', 'voice-lines.js', 'voice-manifest.js', 'english-data.js', 'english-voice-manifest.js'].map(file => import(pathToFileURL(join(gameRoot, file)).href)),
 );
 const { animalSVG } = animals;
 const { ANIMALS, LESSONS, BONUS, makeName, explainMix } = data;
 const { SPEECH, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech } = voice;
 const { VOICE_MANIFEST } = manifest;
+const { ENGLISH_WORDS, englishSpeechLines } = english;
+const { ENGLISH_VOICE_MANIFEST } = englishManifest;
 assert.equal(LESSONS.length, 12);
 assert.equal(LESSONS[8].answer, '猫头鹰头猫头鹰');
 assert.equal(LESSONS[9].id, 'back-to-cat');
@@ -38,6 +40,7 @@ assert.equal(LESSONS[11].answer, '猫头猫头鹰头猫头鹰头猫');
 const elements = new Map();
 const spoken = [];
 const saved = [];
+let playbackState;
 function element(selector) {
   if (!elements.has(selector)) elements.set(selector, {
     innerHTML: '', textContent: '', hidden: false, open: false, title: '',
@@ -49,19 +52,19 @@ function element(selector) {
   return elements.get(selector);
 }
 const context = vm.createContext({
-  ANIMALS, LESSONS, BONUS, animalSVG, makeName, explainMix, SPEECH, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech, VOICE_MANIFEST,
-  createNarrator: () => ({
+  ANIMALS, LESSONS, BONUS, animalSVG, makeName, explainMix, SPEECH, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech, VOICE_MANIFEST, ENGLISH_WORDS, englishSpeechLines, ENGLISH_VOICE_MANIFEST,
+  createNarrator: ({ onState }) => { playbackState = onState; return {
     stop() {}, retry() {}, prepare() { return Promise.resolve(); }, speak(text, options) { spoken.push({ text, options }); },
     info: () => ({ recordings: 1, voiceName: 'Test voice', deviceVoice: null }),
-  }),
+  }; },
   document: { querySelector: element, activeElement: null, addEventListener() {}, hidden: false },
   localStorage: { getItem: () => '{}', setItem(key, value) { saved.push({ key, value }); } },
   window: { matchMedia: () => ({ matches: true }), scrollTo() {}, addEventListener() {} },
   setTimeout: () => 1, clearTimeout() {}, console,
 });
 const source = await readFile(join(gameRoot, 'app.js'), 'utf8');
-vm.runInContext(source.replace(/^import .+;\s*$/gm, '') + '\n globalThis.TEST = { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH };', context);
-const { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH } = context.TEST;
+vm.runInContext(source.replace(/^import .+;\s*$/gm, '') + '\n globalThis.TEST = { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH, englishHTML, englishTestHTML, englishDoneHTML };', context);
+const { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH, englishHTML, englishTestHTML, englishDoneHTML } = context.TEST;
 const click = (action, extra = {}) => elements.get('#app').listeners.click({ target: { closest: () => ({ disabled: false, dataset: { action, ...extra } }) } });
 const count = (html, action) => [...html.matchAll(new RegExp(`data-action="${action}"`, 'g'))].length;
 const noReveal = html => { assert.equal(count(html, 'reveal'), 0); assert.ok(!html.includes('class="answer-reveal"')); assert.equal(count(html, 'next'), 0); };
@@ -253,3 +256,111 @@ assert.ok(homeHTML().includes('12 轮慢慢玩'));
 assert.ok(finishHTML().includes('收获12颗好奇心小星星'));
 assert.ok(finishHTML().includes('完成了 12 轮'));
 console.log('Dynamic 12-round home, progress, and completion labels passed.');
+
+// The English epilogue teaches the real animals, separate from name wordplay.
+assert.deepEqual(ENGLISH_WORDS.map(word => word.id), ['cat', 'owl', 'eagle']);
+assert.equal(new Set(englishSpeechLines()).size, 9);
+assert.deepEqual(Object.keys(ENGLISH_VOICE_MANIFEST.clips).sort(), englishSpeechLines().sort());
+for (const word of ENGLISH_WORDS) {
+  assert.equal(word.letters.join(''), word.word);
+  assert.equal(word.meaning, ANIMALS[word.id].name);
+  for (const line of [word.speech, word.spelling, word.sentence]) {
+    const clip = ENGLISH_VOICE_MANIFEST.clips[line];
+    assert.match(clip, /^assets\/voice\/en-[a-zA-Z0-9_-]+\.mp3$/);
+    assert.ok(existsSync(join(gameRoot, clip)), `missing English recording: ${line}`);
+  }
+}
+assert.equal(ENGLISH_WORDS[0].sentence, "It's a cat.");
+assert.equal(ENGLISH_WORDS[1].sentence, "It's an owl.");
+assert.equal(ENGLISH_WORDS[2].sentence, "It's an eagle.");
+
+state.mode = 'home'; state.completed = LESSONS.length - 1; state.englishUnlocked = false;
+click('english');
+assert.equal(state.mode, 'home', 'English is an epilogue, not a way to skip the guessing progress');
+assert.equal(count(homeHTML(), 'english'), 0);
+state.completed = LESSONS.length;
+assert.equal(count(homeHTML(), 'english'), 1, 'completed players can return to the lesson from home');
+assert.equal(count(finishHTML(), 'english'), 4);
+const savesBeforeEnglish = saved.length;
+click('english');
+assert.equal(state.mode, 'english');
+assert.equal(state.englishIndex, 0);
+for (let index = 0; index < ENGLISH_WORDS.length; index++) {
+  const word = ENGLISH_WORDS[index];
+  assert.equal(state.englishIndex, index);
+  let html = englishHTML();
+  assert.ok(html.includes(`data-head="${word.id}" data-body="${word.id}"`));
+  assert.equal(count(html, 'english-speak'), 3);
+  assert.ok(html.includes('听字母拼写'));
+  for (const kind of ['speech', 'spelling', 'sentence']) {
+    click('english-speak', { kind });
+    assert.equal(spoken.at(-1).text, word[kind]);
+    assert.equal(spoken.at(-1).options.lang, 'en-US');
+  }
+  click('english-next');
+}
+assert.equal(state.mode, 'english-test');
+assert.deepEqual([...state.englishOrder].sort(), ['cat', 'eagle', 'owl']);
+for (let index = 0; index < ENGLISH_WORDS.length; index++) {
+  const target = ENGLISH_WORDS.find(word => word.id === state.englishOrder[index]);
+  assert.equal(state.englishQuizIndex, index);
+  assert.equal(count(englishTestHTML(), 'english-answer'), 0, 'pictures wait for the listen request');
+  click('english-answer', { animal: target.id });
+  click('english-test-next');
+  assert.equal(state.englishCorrect, false);
+  assert.equal(state.englishQuizIndex, index);
+  click('english-listen');
+  assert.equal(count(englishTestHTML(), 'english-answer'), 0, 'requesting audio alone does not unlock pictures');
+  playbackState({ state: 'blocked', source: 'recording', message: 'Playback blocked in test.' });
+  assert.equal(count(englishTestHTML(), 'english-answer'), 0, 'blocked playback cannot unlock pictures');
+  if (index === 0) elements.get('#audio-retry').listeners.click();
+  else click('english-listen');
+  playbackState({ state: 'playing', source: 'recording', message: '正在播放' });
+  assert.equal(count(englishTestHTML(), 'english-answer'), 3);
+  assert.equal(spoken.at(-1).text, target.speech);
+  assert.equal(spoken.at(-1).options.lang, 'en-US');
+  assert.ok(!englishTestHTML().includes(`<strong lang="en">${target.word}</strong>`), 'the spoken word is not written before the correct answer');
+  const wrong = state.englishOptions.find(id => id !== target.id);
+  click('english-answer', { animal: wrong });
+  assert.equal(state.englishCorrect, false);
+  assert.equal(count(englishTestHTML(), 'english-test-next'), 0);
+  click('english-test-next');
+  assert.equal(state.englishQuizIndex, index, 'a wrong answer cannot advance');
+  click('english-answer', { animal: target.id });
+  assert.equal(state.englishCorrect, true);
+  assert.ok(englishTestHTML().includes(`<strong lang="en">${target.word}</strong>`));
+  assert.equal(count(englishTestHTML(), 'english-test-next'), 1);
+  click('english-answer', { animal: wrong });
+  assert.equal(state.englishCorrect, true, 'a duplicate click cannot change a solved question');
+  click('english-test-next');
+}
+assert.equal(state.mode, 'english-done');
+assert.equal(count(englishDoneHTML(), 'english-repeat'), 3);
+click('english-repeat', { word: 'owl' });
+assert.equal(spoken.at(-1).text, 'Owl.');
+assert.equal(spoken.at(-1).options.lang, 'en-US');
+assert.equal(state.completed, LESSONS.length);
+assert.equal(saved.length, savesBeforeEnglish, 'English practice never changes the twelve-round progress');
+click('english-test');
+assert.equal(state.englishQuizIndex, 0);
+assert.equal(state.englishHeard, false);
+assert.equal(state.englishCorrect, false);
+click('english', { word: 'eagle' });
+assert.equal(state.mode, 'english');
+assert.equal(state.englishIndex, 2);
+assert.equal(spoken.at(-1).text, 'Eagle.');
+click('english-word', { index: '0' });
+assert.equal(state.englishIndex, 0);
+click('english-word', { index: '99' });
+assert.equal(state.englishIndex, 0);
+click('finish');
+assert.equal(state.mode, 'finish');
+state.englishUnlocked = true;
+click('restart');
+assert.equal(state.completed, 0);
+assert.equal(state.englishUnlocked, true);
+assert.equal(JSON.parse(saved.at(-1).value).englishUnlocked, true);
+assert.equal(count(homeHTML(), 'english'), 1, 'restarting the game retains the unlocked review entry');
+click('english');
+assert.equal(state.mode, 'english');
+console.log('English epilogue passed: real animal artwork, 9 recording keys, English-language playback, spelling/sentence prompts, no answer before listening, wrong-answer retry, every word once, replay, and preserved game progress.');

@@ -2,7 +2,9 @@ import { animalSVG } from './animals.js';
 import { ANIMALS, LESSONS, BONUS, makeName, explainMix } from './game-data.js?v=4';
 import { SPEECH, QUIZ_SPEECH, bonusSpeech } from './voice-lines.js?v=4';
 import { VOICE_MANIFEST } from './voice-manifest.js?v=4';
-import { createNarrator } from './audio-player.js?v=4';
+import { createNarrator } from './audio-player.js?v=5';
+import { ENGLISH_WORDS, englishSpeechLines } from './english-data.js?v=5';
+import { ENGLISH_VOICE_MANIFEST } from './english-voice-manifest.js?v=5';
 
 const $ = (selector) => document.querySelector(selector);
 const app = $('#app');
@@ -33,16 +35,19 @@ function readProgress() {
     return {
       completed: Number.isInteger(value.completed) && value.completed >= 0 && value.completed <= LESSONS.length ? value.completed : 0,
       sound: value.sound === true,
+      englishUnlocked: value.englishUnlocked === true || value.completed === LESSONS.length,
     };
-  } catch { return { completed: 0, sound: false }; }
+  } catch { return { completed: 0, sound: false, englishUnlocked: false }; }
 }
 const saved = readProgress();
 const state = { mode: 'home', round: 0, completed: saved.completed, sound: saved.sound, answered: false, chosen: null, feedback: '', quizStage: 'guess', hintRequested: false, hintStep: 'head', hintAttempt: null, hintFeedback: '', sourceFocus: '', head: 'cat', body: 'owl', bonus: 0, literal: false };
+Object.assign(state, { englishUnlocked: saved.englishUnlocked, englishIndex: 0, englishQuizIndex: 0, englishOrder: [], englishOptions: [], englishHeard: false, englishCorrect: false, englishSelected: null, englishFeedback: '' });
 let toastTimer;
 let lastFocusedElement;
-const narrator = createNarrator({ element: $('#narration-audio'), manifest: VOICE_MANIFEST, onState: updateAudioState });
+let englishListenRequest = null;
+const narrator = createNarrator({ element: $('#narration-audio'), manifest: { ...VOICE_MANIFEST, clips: { ...VOICE_MANIFEST.clips, ...ENGLISH_VOICE_MANIFEST.clips } }, onState: updateAudioState });
 function saveProgress() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ completed: state.completed, sound: state.sound })); } catch { /* Play remains available in private or restricted browsers. */ }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ completed: state.completed, sound: state.sound, englishUnlocked: state.englishUnlocked })); } catch { /* Play remains available in private or restricted browsers. */ }
 }
 function toast(message) {
   clearTimeout(toastTimer);
@@ -51,6 +56,7 @@ function toast(message) {
   toastTimer = setTimeout(() => $('#toast').classList.remove('visible'), 3400);
 }
 function stopSpeech() {
+  englishListenRequest = null;
   narrator.stop();
 }
 function announceMix() {
@@ -58,8 +64,13 @@ function announceMix() {
   say(isWordplayOwl ? explainMix(state.head, state.body) : makeName(state.head, state.body, { literal: state.literal }));
 }
 function say(text, { force = false, slow = false } = {}) {
+  englishListenRequest = null;
   if (!force && !state.sound) { stopSpeech(); return; }
   narrator.speak(text, { slow });
+}
+function sayEnglish(text, { listeningQuestion = false } = {}) {
+  if (!listeningQuestion) englishListenRequest = null;
+  narrator.speak(text, { lang: 'en-US' });
 }
 function updateAudioState(playback) {
   const failed = ['blocked', 'error', 'unavailable'].includes(playback.state);
@@ -68,14 +79,23 @@ function updateAudioState(playback) {
   $('#sound-button').classList.toggle('is-speaking', playback.state === 'playing');
   $('#sound-button').classList.toggle('is-loading', playback.state === 'loading');
   $('#audio-playback-status').textContent = playback.message || '点“试听一句”，听听现在的声音。';
+  if (englishListenRequest && state.mode === 'english-test'
+    && englishListenRequest.index === state.englishQuizIndex && englishListenRequest.id === englishQuizWord()?.id) {
+    if (playback.state === 'playing') {
+      englishListenRequest = null; state.englishHeard = true; render();
+      $('[data-action="english-listen"]')?.focus({ preventScroll: true });
+    }
+  }
   updateVoiceInfo();
 }
+function englishIsUnlocked() { return state.englishUnlocked || state.completed === LESSONS.length; }
 function updateVoiceInfo() {
   const info = narrator.info();
   $('#voice-source').textContent = info.recordings
     ? `当前声音：${info.provider === 'doubao' ? '豆包 · ' : ''}${info.voiceName || '中文配音'}。点小喇叭播放已准备好的音频。`
     : info.deviceVoice ? `当前声音：设备中文朗读（${info.deviceVoice}）。` : '当前设备未提供可用的中文朗读。';
   $('#device-voice-test').hidden = !info.deviceVoice || !info.recordings;
+  $('#english-voice-source').textContent = `英语小彩蛋：${ENGLISH_VOICE_MANIFEST.voiceName || '英文配音'}。`;
 }
 function updateHeader() {
   const soundButton = $('#sound-button');
@@ -108,6 +128,7 @@ function homeHTML() {
     <div class="home-actions"><button class="primary-button" type="button" data-action="start">${icon('play', true)}${resume ? '继续猜一猜' : state.completed === LESSONS.length ? '再猜一遍' : '开始猜一猜'}</button><button class="secondary-button" type="button" data-action="mix">${icon('puzzle')}我想自己拼</button></div>
     <div class="play-note"><span>${icon('sound')}可以听名字</span><span>${icon('leaf')}${LESSONS.length} 轮慢慢玩</span></div>
     ${resume ? `<button class="tiny-action" type="button" data-action="restart">从第一轮开始</button>` : ''}
+    ${englishIsUnlocked() ? `<button class="english-home-link" type="button" data-action="english">${icon('sound')}再学 3 个英文单词</button>` : ''}
   </section>`;
 }
 function quizStepsHTML() {
@@ -190,7 +211,53 @@ function mixHTML() {
       </div></div></div><p class="under-card">${icon('bulb')}这些奇妙组合，都是我们的想象哦。</p></section>`;
 }
 function finishHTML() {
-  return `<section class="finish-screen screen-enter"><span class="eyebrow">${icon('sparkle')}名字魔法师，完成啦</span><div class="finish-art">${art('cat', 'owl', '戴着小星星的猫头猫头鹰')}<span class="medal" aria-hidden="true">${icon('star', true)}</span></div><h1 tabindex="-1">小小脑袋，大大想象！</h1><p>米奇，你完成了 ${LESSONS.length} 轮，发现了好多新名字。<br>带着好奇心，再去拼点不一样的吧。</p><div class="finish-stars" aria-label="收获${LESSONS.length}颗好奇心小星星">${Array.from({ length: LESSONS.length }, () => icon('star', true)).join('')}</div><div class="finish-actions"><button class="primary-button" type="button" data-action="mix">${icon('puzzle')}去拼我的新朋友</button><button class="secondary-button" type="button" data-action="restart">再猜一遍</button></div><button class="bonus-button" data-action="bonus" type="button">${icon('sparkle')}和大人玩绕口令彩蛋</button></section>`;
+  return `<section class="finish-screen screen-enter"><span class="eyebrow">${icon('sparkle')}名字魔法师，完成啦</span><div class="finish-art">${art('cat', 'owl', '戴着小星星的猫头猫头鹰')}<span class="medal" aria-hidden="true">${icon('star', true)}</span></div><h1 tabindex="-1">小小脑袋，大大想象！</h1><p>米奇，你完成了 ${LESSONS.length} 轮，发现了好多新名字。<br>再听听三位老朋友的英文名字吧。</p><div class="finish-stars" aria-label="收获${LESSONS.length}颗好奇心小星星">${Array.from({ length: LESSONS.length }, () => icon('star', true)).join('')}</div>
+    <section class="english-invitation" aria-label="通关后的英语小彩蛋"><h2>再带走 3 个英文单词</h2><p>点小动物听名字，再一起拼字母、读句子。</p><div class="english-mini-friends">${ENGLISH_WORDS.map(word => `<button type="button" data-action="english" data-word="${word.id}" aria-label="学习${word.meaning}的英文：${word.word}">${art(word.id, word.id, `一只${word.meaning}`)}<strong lang="en">${word.word}</strong><span>${word.meaning}</span></button>`).join('')}</div><button class="primary-button" type="button" data-action="english">${icon('sound')}学 3 个英文单词</button></section>
+    <div class="finish-actions"><button class="secondary-button" type="button" data-action="mix">${icon('puzzle')}去拼我的新朋友</button><button class="secondary-button" type="button" data-action="restart">再猜一遍</button></div><button class="bonus-button" data-action="bonus" type="button">${icon('sparkle')}和大人玩绕口令彩蛋</button></section>`;
+}
+function englishTopline(label) {
+  return `<div class="topline english-topline"><span class="eyebrow">${icon('sparkle')}英语小彩蛋</span><span class="progress-text">${label}</span></div>`;
+}
+function englishHTML() {
+  const word = ENGLISH_WORDS[state.englishIndex];
+  return `<section class="english-screen screen-enter">${englishTopline(`${state.englishIndex + 1} / ${ENGLISH_WORDS.length} 个词`)}
+    <div class="english-heading"><h1 tabindex="-1">老朋友，英文叫什么？</h1><p>听一听，跟着念。今天只学三个词。</p></div>
+    <div class="english-word-tabs" role="group" aria-label="选择要学的英文单词">${ENGLISH_WORDS.map((item, index) => `<button type="button" data-action="english-word" data-index="${index}" aria-pressed="${index === state.englishIndex}"><strong lang="en">${item.word}</strong><span>${item.meaning}</span></button>`).join('')}</div>
+    <article class="english-word-card" aria-label="${word.word}，${word.meaning}"><div class="english-word-picture">${art(word.id, word.id, `一只${word.meaning}`)}<div><h2 lang="en">${word.word}</h2><p>${word.meaning}</p></div><button class="primary-button" type="button" data-action="english-speak" data-kind="speech">${icon('sound')}听单词，跟着念</button></div>
+      <div class="english-word-practice"><section class="english-spelling"><h3><span>1</span>拼字母，再读单词</h3><div class="english-letters" lang="en" aria-label="${word.letters.join(' ')}">${word.letters.map(letter => `<span>${letter}</span>`).join('')}</div><button class="secondary-button" type="button" data-action="english-speak" data-kind="spelling">${icon('sound')}听字母拼写</button><p>先一个字母一个字母念，最后读出整个词。</p></section>
+      <section class="english-sentence"><h3><span>2</span>放进一句话</h3><p class="english-sentence-text" lang="en">${escapeHTML(word.sentence)}</p><p class="english-translation">${word.translation}</p><button class="secondary-button" type="button" data-action="english-speak" data-kind="sentence">${icon('sound')}读小句子</button></section></div>
+    </article>
+    <div class="english-bottom-actions"><button class="primary-button" type="button" data-action="english-next">${state.englishIndex < ENGLISH_WORDS.length - 1 ? '我跟读好啦，下一位' : '去玩听音找朋友'}${icon('sparkle')}</button><button class="text-button" type="button" data-action="english-test">听音找朋友</button></div>
+    <details class="english-parent-note"><summary>给大人的发音小提示</summary><p><strong lang="en">${word.word} <span class="english-ipa">${word.ipa}</span></strong></p><p>${word.soundHint}</p><p>“听字母拼写”读的是字母名称，帮助记住拼写；单词怎么发音，请模仿“听单词”。先听整词、再跟读，暂时不用记音标。</p><a href="${word.source}" target="_blank" rel="noopener noreferrer">查看词典发音</a></details>
+    <button class="english-return text-button" type="button" data-action="finish">收好我的小星星</button>
+  </section>`;
+}
+function englishQuizWord() { return ENGLISH_WORDS.find(word => word.id === state.englishOrder[state.englishQuizIndex]); }
+function englishTestHTML() {
+  const word = englishQuizWord();
+  return `<section class="english-screen english-test-screen screen-enter">${englishTopline(`${state.englishQuizIndex + 1} / ${ENGLISH_WORDS.length} 次找朋友`)}<div class="english-heading"><h1 tabindex="-1">听声音，找朋友</h1><p>先听英文名字，再点对应的小动物。</p></div>
+    <div class="english-listening-card"><span class="english-listening-symbol" aria-hidden="true">${icon('sound')}</span><button class="primary-button" type="button" data-action="english-listen">${icon('sound')}${state.englishHeard ? '再听一遍' : '听一听，是谁呀？'}</button><p>可以听很多遍，慢慢找。</p></div>
+    ${state.englishHeard ? `<div class="english-picture-choices" role="group" aria-label="选择听到的小动物">${state.englishOptions.map(id => {
+      const item = ENGLISH_WORDS.find(entry => entry.id === id);
+      return `<button type="button" class="english-picture-choice ${state.englishSelected === id ? state.englishCorrect ? 'is-correct' : 'is-try' : ''}" data-action="english-answer" data-animal="${id}" aria-label="选择${item.meaning}"${state.englishCorrect ? ' disabled' : ''}>${art(id, id, `一只${item.meaning}`)}<span>${item.meaning}</span>${state.englishCorrect && state.englishSelected === id ? icon('check') : ''}</button>`;
+    }).join('')}</div>` : `<p class="english-listen-first">点小喇叭后，三位朋友就会出现。</p>`}
+    <div class="english-test-feedback" role="status" aria-live="polite">${state.englishCorrect ? `${icon('star', true)}<span>找到了！<strong lang="en">${word.word}</strong> · ${word.meaning}</span>` : escapeHTML(state.englishFeedback)}</div>
+    ${state.englishCorrect ? `<button class="primary-button english-test-next" type="button" data-action="english-test-next">${state.englishQuizIndex < ENGLISH_WORDS.length - 1 ? '再找一位朋友' : '收下英文小星星'}${icon('sparkle')}</button>` : ''}
+    <button class="english-return text-button" type="button" data-action="english">再学一遍三个词</button></section>`;
+}
+function englishDoneHTML() {
+  return `<section class="finish-screen english-done-screen screen-enter"><span class="eyebrow">${icon('star', true)}三个英文朋友，都找到啦</span><h1 tabindex="-1">米奇，读给家人听吧！</h1><p>点小喇叭再听一次，也可以自己说一说。</p><div class="english-mini-friends">${ENGLISH_WORDS.map(word => `<button type="button" data-action="english-repeat" data-word="${word.id}" aria-label="再听${word.word}">${art(word.id, word.id, `一只${word.meaning}`)}<strong lang="en">${word.word}</strong><span>${word.meaning}</span>${icon('sound')}</button>`).join('')}</div><div class="finish-actions"><button class="primary-button" type="button" data-action="english-test">${icon('sound')}再听一轮</button><button class="secondary-button" type="button" data-action="english">再学一遍</button></div><button class="english-return text-button" type="button" data-action="finish">收好我的小星星</button></section>`;
+}
+function shuffledEnglishIds() {
+  const result = ENGLISH_WORDS.map(word => word.id);
+  for (let i = result.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [result[i], result[j]] = [result[j], result[i]]; }
+  return result;
+}
+function resetEnglishQuestion() {
+  state.englishHeard = false; state.englishCorrect = false; state.englishSelected = null; state.englishFeedback = ''; state.englishOptions = shuffledEnglishIds();
+}
+function startEnglishTest() {
+  stopSpeech(); state.mode = 'english-test'; state.englishQuizIndex = 0; state.englishOrder = shuffledEnglishIds(); resetEnglishQuestion(); render({ focus: true, scroll: true });
 }
 function bonusHTML() {
   const q = BONUS[state.bonus];
@@ -222,12 +289,19 @@ function prepareCurrentSpeech() {
   } else if (state.mode === 'bonus') {
     lines = [bonusSpeech(BONUS[state.bonus])];
   } else if (state.mode === 'finish') {
-    lines = [SPEECH.finish, SPEECH.mix, bonusSpeech(BONUS[0])];
+    lines = [SPEECH.finish, SPEECH.mix, ...englishSpeechLines()];
+  } else if (state.mode === 'english') {
+    const current = ENGLISH_WORDS[state.englishIndex];
+    const next = ENGLISH_WORDS[state.englishIndex + 1];
+    lines = [current.speech, current.spelling, current.sentence];
+    if (next) lines.push(next.speech, next.spelling, next.sentence);
+  } else if (state.mode === 'english-test' || state.mode === 'english-done') {
+    lines = ENGLISH_WORDS.map(word => word.speech);
   }
   void narrator.prepare(lines);
 }
 function render({ focus = false, scroll = false } = {}) {
-  app.innerHTML = ({ home: homeHTML, quiz: quizHTML, mix: mixHTML, finish: finishHTML, bonus: bonusHTML }[state.mode] || homeHTML)();
+  app.innerHTML = ({ home: homeHTML, quiz: quizHTML, mix: mixHTML, finish: finishHTML, bonus: bonusHTML, english: englishHTML, 'english-test': englishTestHTML, 'english-done': englishDoneHTML }[state.mode] || homeHTML)();
   updateHeader();
   prepareCurrentSpeech();
   if (focus) $('main h1')?.focus({ preventScroll: true });
@@ -256,6 +330,7 @@ function completeAnswer(chosen) {
   state.answered = true;
   state.chosen = chosen;
   state.completed = Math.max(state.completed, state.round + 1);
+  if (state.completed === LESSONS.length) state.englishUnlocked = true;
   saveProgress();
   render();
   $('.revealed-name')?.focus({ preventScroll: true });
@@ -296,6 +371,67 @@ app.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button || button.disabled) return;
   const action = button.dataset.action;
+  if (action === 'english') {
+    if (!englishIsUnlocked()) return;
+    stopSpeech(); state.mode = 'english';
+    state.englishIndex = Math.max(0, ENGLISH_WORDS.findIndex(word => word.id === button.dataset.word));
+    render({ focus: true, scroll: true });
+    if (button.dataset.word) sayEnglish(ENGLISH_WORDS[state.englishIndex].speech);
+    return;
+  }
+  if (action === 'english-word') {
+    const index = Number(button.dataset.index);
+    if (state.mode !== 'english' || !Number.isInteger(index) || !ENGLISH_WORDS[index]) return;
+    stopSpeech(); state.englishIndex = index; render();
+    $(`[data-action="english-word"][data-index="${index}"]`)?.focus({ preventScroll: true });
+    return;
+  }
+  if (action === 'english-speak') {
+    const kind = button.dataset.kind;
+    if (state.mode !== 'english' || !['speech', 'spelling', 'sentence'].includes(kind)) return;
+    sayEnglish(ENGLISH_WORDS[state.englishIndex][kind]); return;
+  }
+  if (action === 'english-next') {
+    if (state.mode !== 'english') return;
+    if (state.englishIndex === ENGLISH_WORDS.length - 1) startEnglishTest();
+    else { stopSpeech(); state.englishIndex += 1; render({ focus: true, scroll: true }); }
+    return;
+  }
+  if (action === 'english-test') {
+    if (!englishIsUnlocked() || !['english', 'english-test', 'english-done'].includes(state.mode)) return;
+    startEnglishTest(); return;
+  }
+  if (action === 'english-listen') {
+    if (state.mode !== 'english-test') return;
+    stopSpeech();
+    // Failed/blocked playback never unlocks the pictures. The actual media
+    // playing event does; speak/play still run synchronously inside this tap.
+    if (!state.englishHeard) englishListenRequest = { index: state.englishQuizIndex, id: englishQuizWord().id };
+    sayEnglish(englishQuizWord().speech, { listeningQuestion: true }); return;
+  }
+  if (action === 'english-answer') {
+    const id = button.dataset.animal;
+    if (state.mode !== 'english-test' || !state.englishHeard || state.englishCorrect || !state.englishOptions.includes(id)) return;
+    state.englishSelected = id; state.englishCorrect = id === englishQuizWord().id;
+    state.englishFeedback = state.englishCorrect ? '' : '还不是这位，再听一遍，慢慢找。';
+    render();
+    if (state.englishCorrect) { $('[data-action="english-test-next"]')?.focus({ preventScroll: true }); sayEnglish(englishQuizWord().speech); }
+    else $(`[data-action="english-answer"][data-animal="${id}"]`)?.focus({ preventScroll: true });
+    return;
+  }
+  if (action === 'english-test-next') {
+    if (state.mode !== 'english-test' || !state.englishCorrect) return;
+    stopSpeech();
+    if (state.englishQuizIndex < ENGLISH_WORDS.length - 1) { state.englishQuizIndex += 1; resetEnglishQuestion(); }
+    else { state.mode = 'english-done'; celebrate(); }
+    render({ focus: true, scroll: true }); return;
+  }
+  if (action === 'english-repeat') {
+    if (state.mode !== 'english-done') return;
+    const word = ENGLISH_WORDS.find(item => item.id === button.dataset.word);
+    if (word) sayEnglish(word.speech);
+    return;
+  }
   if (action === 'speak') { say(button.dataset.text, { force: true }); return; }
   if (action === 'start') { start(); return; }
   if (action === 'restart') { start(true); return; }

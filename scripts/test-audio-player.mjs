@@ -14,7 +14,7 @@ const audioModule = moduleCandidates.find(candidate => existsSync(candidate));
 if (!audioModule) {
   throw new Error(`Audio player module not found. Checked: ${moduleCandidates.map(url => url.pathname).join(', ')}`);
 }
-const { chooseChineseVoice, createNarrator } = await import(audioModule.href);
+const { chooseChineseVoice, chooseEnglishVoice, createNarrator } = await import(audioModule.href);
 
 function deferred() {
   let resolve;
@@ -189,6 +189,78 @@ test('voice selection prefers Mandarin, supports language separators, and leaves
   const voices = [english, cantonese, mandarin, natural];
   assert.equal(chooseChineseVoice(voices), natural);
   assert.deepEqual(voices, [english, cantonese, mandarin, natural]);
+});
+
+test('English selection prefers a natural local US voice and only falls back to other English voices', () => {
+  const british = { name: 'Natural UK', lang: 'en-GB', localService: true };
+  const plainUS = { name: 'US English', lang: 'en_US', localService: true };
+  const remoteUS = { name: 'Natural US', lang: 'en-US', localService: false };
+  const voices = [chinese, british, plainUS, remoteUS, english];
+  assert.equal(chooseEnglishVoice(voices), english);
+  assert.deepEqual(voices, [chinese, british, plainUS, remoteUS, english]);
+  assert.equal(chooseEnglishVoice([chinese, british]), british);
+  assert.equal(chooseEnglishVoice([chinese, { name: 'English Natural' }]), null);
+  assert.equal(chooseEnglishVoice([]), null);
+});
+
+test('an English recording starts in the click stack without TTS, including after a recording failure', async () => {
+  const englishClip = 'assets/voice/english_cat.mp3';
+  const h = harness({ voices: [chinese, english], manifest: { clips: { cat: englishClip } } });
+  let insideClick = true;
+  h.media.onPlay = () => assert.equal(insideClick, true, 'English media.play must remain synchronous');
+  h.narrator.speak('cat', { lang: 'en-US' });
+  insideClick = false;
+  assert.equal(h.media.requests[0].src, englishClip);
+  assert.equal(h.media.requests[0].playbackRate, 1);
+  assert.equal(h.synth.utterances.length, 0);
+  h.media.requests[0].reject(namedError('NotSupportedError'));
+  await flush();
+  assert.equal(h.latest.state, 'error');
+  assert.equal(h.latest.source, 'recording');
+  assert.equal(h.synth.utterances.length, 0, 'a failed recording must never silently switch to device speech');
+});
+
+test('an English request without a clip uses an English voice while Chinese device info remains unchanged', () => {
+  const h = harness({ voices: [chinese, english], manifest: { clips: {} } });
+  h.narrator.speak('owl', { lang: 'en-US' });
+  assert.equal(h.media.requests.length, 0);
+  assert.equal(h.synth.current.text, 'owl');
+  assert.equal(h.synth.current.voice, english);
+  assert.equal(h.synth.current.lang, 'en-US');
+  assert.equal(h.narrator.info().deviceVoice, chinese.name);
+  assert.equal(h.narrator.info().englishDeviceVoice, english.name);
+  h.synth.start();
+  assert.equal(h.latest.state, 'playing');
+});
+
+test('missing English voices report unavailable instead of using Chinese or the platform default', () => {
+  const h = harness({ voices: [chinese], manifest: { clips: {} } });
+  h.narrator.speak('eagle', { lang: 'en-US' });
+  assert.equal(h.latest.state, 'unavailable');
+  assert.equal(h.latest.source, 'device');
+  assert.match(h.latest.message, /英语/);
+  assert.equal(h.synth.utterances.length, 0);
+  assert.equal(h.media.requests.length, 0);
+  assert.equal(h.narrator.info().englishDeviceVoice, null);
+  assert.equal(h.narrator.info().deviceVoice, chinese.name);
+});
+
+test('retry retains the English text, language, device preference and speed after a voice error', () => {
+  const h = harness({ voices: [chinese, english], manifest: { clips: { eagle: 'assets/voice/english_eagle.mp3' } } });
+  h.narrator.speak('eagle', { lang: 'en-US', device: true, slow: true });
+  h.synth.current.onerror({ error: 'voice-unavailable' });
+  assert.equal(h.latest.state, 'unavailable');
+  assert.match(h.latest.message, /英语/);
+  const british = { name: 'UK English', lang: 'en-GB', localService: true };
+  h.synth.voices = [chinese, british];
+  h.narrator.retry();
+  assert.equal(h.synth.current.text, 'eagle');
+  assert.equal(h.synth.current.voice, british);
+  assert.equal(h.synth.current.lang, 'en-GB');
+  assert.equal(h.synth.current.rate, 0.9);
+  assert.equal(h.media.requests.length, 0, 'retry must retain the explicit device mode');
+  h.synth.start();
+  assert.equal(h.latest.state, 'playing');
 });
 
 test('a recording starts synchronously in the click stack without any speech engine', () => {
@@ -449,15 +521,18 @@ test('a current speech interruption finishes the active state instead of stickin
   assert.equal(h.latest.state, 'idle');
 });
 
-test('device speech fixes only the four length contexts while preserving the original manifest key', () => {
+test('Chinese length substitutions preserve original manifest keys and never apply to English requests', () => {
   const text = '长尾巴，长长的翅膀，长名字，长的名字。小猫长大，长城。';
-  const h = harness({ voices: [chinese], manifest: { clips: { [text]: clips.猫 } } });
+  const h = harness({ voices: [chinese, english], manifest: { clips: { [text]: clips.猫 } } });
   h.narrator.speak(text);
   assert.equal(h.media.requests[0].src, clips.猫);
   h.narrator.speak(text, { device: true });
   assert.equal(h.synth.current.text, '常尾巴，常常的翅膀，常名字，常的名字。小猫长大，长城。');
   h.narrator.retry();
   assert.equal(h.synth.current.text, '常尾巴，常常的翅膀，常名字，常的名字。小猫长大，长城。');
+  h.narrator.speak(text, { lang: 'en-US', device: true });
+  assert.equal(h.synth.current.text, text, 'English requests preserve the exact requested text');
+  assert.equal(h.synth.current.voice, english);
 });
 
 test('prepare deduplicates safe manifest assets without playing or changing visible state', async () => {
