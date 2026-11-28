@@ -1,7 +1,7 @@
 import { animalSVG } from './animals.js';
 import { ANIMALS, LESSONS, BONUS, makeName, explainMix } from './game-data.js?v=2';
-import { SPEECH, bonusSpeech } from './voice-lines.js?v=2';
-import { VOICE_MANIFEST } from './voice-manifest.js?v=2';
+import { SPEECH, bonusSpeech } from './voice-lines.js?v=3';
+import { VOICE_MANIFEST } from './voice-manifest.js?v=3';
 import { createNarrator } from './audio-player.js?v=2';
 
 const $ = (selector) => document.querySelector(selector);
@@ -97,9 +97,9 @@ function progress() {
 function homeHTML() {
   const resume = state.completed > 0 && state.completed < LESSONS.length;
   return `<section class="home-screen screen-enter">
-    <span class="eyebrow">${icon('sparkle')}给好奇的小脑袋</span>
-    <h1>咦，<em>谁的头？</em></h1>
-    <p class="home-description">猫和猫头鹰，换个头会叫什么？<br>看一看，猜一猜，一起玩名字魔法。</p>
+    <span class="eyebrow">${icon('sparkle')}给好奇的米奇</span>
+    <h1>米奇<em>猜猜猜</em></h1>
+    <p class="home-description">米奇，准备好了吗？<br>和猫、猫头鹰一起，玩名字魔法。</p>
     <div class="intro-friends">
       <div class="friend-card"><span class="friend-sticker">会喵喵叫的我</span>${art('cat', 'cat', '一只猫')}<div class="friend-name">猫<button type="button" data-action="speak" data-text="${SPEECH.cat}" aria-label="听一听猫的名字" title="听一听">${icon('sound')}</button></div></div>
       <div class="friend-card"><span class="friend-sticker">圆圆眼睛的我</span>${art('owl', 'owl', '一只猫头鹰')}<div class="friend-name">猫头鹰<button type="button" data-action="speak" data-text="${SPEECH.owl}" aria-label="听一听猫头鹰的名字" title="听一听">${icon('sound')}</button></div></div>
@@ -147,7 +147,7 @@ function mixHTML() {
       </div></div></div><p class="under-card">${icon('bulb')}这些奇妙组合，都是我们的想象哦。</p></section>`;
 }
 function finishHTML() {
-  return `<section class="finish-screen screen-enter"><span class="eyebrow">${icon('sparkle')}名字魔法师，完成啦</span><div class="finish-art">${art('cat', 'owl', '戴着小星星的猫头猫头鹰')}<span class="medal" aria-hidden="true">${icon('star', true)}</span></div><h1 tabindex="-1">小小脑袋，大大想象！</h1><p>你认识了三位朋友，还发现了好多新名字。<br>带着好奇心，再去拼点不一样的吧。</p><div class="finish-stars" aria-label="收获十颗好奇心小星星">${Array.from({ length: LESSONS.length }, () => icon('star', true)).join('')}</div><div class="finish-actions"><button class="primary-button" type="button" data-action="mix">${icon('puzzle')}去拼我的新朋友</button><button class="secondary-button" type="button" data-action="restart">再猜一遍</button></div><button class="bonus-button" data-action="bonus" type="button">${icon('sparkle')}和大人玩绕口令彩蛋</button></section>`;
+  return `<section class="finish-screen screen-enter"><span class="eyebrow">${icon('sparkle')}名字魔法师，完成啦</span><div class="finish-art">${art('cat', 'owl', '戴着小星星的猫头猫头鹰')}<span class="medal" aria-hidden="true">${icon('star', true)}</span></div><h1 tabindex="-1">小小脑袋，大大想象！</h1><p>米奇，你认识了三位朋友，还发现了好多新名字。<br>带着好奇心，再去拼点不一样的吧。</p><div class="finish-stars" aria-label="收获十颗好奇心小星星">${Array.from({ length: LESSONS.length }, () => icon('star', true)).join('')}</div><div class="finish-actions"><button class="primary-button" type="button" data-action="mix">${icon('puzzle')}去拼我的新朋友</button><button class="secondary-button" type="button" data-action="restart">再猜一遍</button></div><button class="bonus-button" data-action="bonus" type="button">${icon('sparkle')}和大人玩绕口令彩蛋</button></section>`;
 }
 function bonusHTML() {
   const q = BONUS[state.bonus];
