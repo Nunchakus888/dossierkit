@@ -52,4 +52,4 @@ jobs:
         if: steps.commit.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run ci.yml --ref main
+        run: gh workflow run ci.yml --ref main -f active_profile=default -f site_url=https://sunionpeaks.pages.dev
