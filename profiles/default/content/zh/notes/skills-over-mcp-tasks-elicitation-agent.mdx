@@ -1,0 +1,168 @@
+---
+locale: zh
+translationStatus: reviewed
+lastReviewedAt: '2026-11-28'
+title: Skills over MCP：工具如何分发工作方法并完成长任务
+summary: Skills over MCP 分发可核验的工作方法，Tasks 保存长任务状态，Elicitation 收集中途输入。通过月报场景说明三者如何组合，以及版本、权限、确认、取消和重试的工程边界。
+featured: false
+date: '2026-11-28'
+updatedAt: '2026-11-28T03:40:27.968Z'
+kind: engineering
+topics:
+- Skills over MCP
+- Tasks
+- Elicitation
+- Agent工作流
+- 权限与恢复
+tags:
+- Skills over MCP
+- Tasks
+- Elicitation
+- Agent工作流
+- 权限与恢复
+contentHash: sha256:0a76b0ab6141979a96925f102adf9dd3115d6e30fa8f9bf465e0f69d02b9bb3e
+---
+
+把一组经营数据做成月报，需要知道收入如何确认、退款计入哪个期间、异常值怎样说明，还要等待数据导出，并在对外发送前取得确认。工具接口能表达“查询订单”“导出报表”，完整工作仍需要领域方法、执行状态和人的输入。
+
+**Skills over MCP 让服务端把工作方法与工具一起交给 Agent；Tasks 保存长任务的进度与结果；Elicitation 在执行途中收集必要输入。** 三者分别补上知识分发、任务生命周期和交互续接。它们可以组合，也有各自独立的能力协商和实现要求。[产品公告][launch] · [Skills 概览][skills-overview] · [Tasks 概览][tasks-overview]
+
+Anthropic 在 **2026 年 11 月 24 日**宣布 Skills over MCP 公开测试，Tasks 与 Elicitation 在 Claude 和 Claude Code 中面向 Pro、Max、Ultra 正式可用，并向 Team、Enterprise 逐步开放，File Uploads 当时仍是即将推出的功能。本文以 **11 月 28 日读取到的文档**为准：Skills 扩展仍处于 Beta，Tasks 采用稳定的 **2026-07-28** 版本。提案获批、扩展稳定和某个客户端开放功能，是三个需要分别核对的状态。[公告][launch] · [Skills 版本][skills-repo] · [Tasks 版本][tasks-repo]
+
+## 一项工作，四种责任
+
+继续用“生成月度经营报告”说明这些能力。下面是为解释机制构造的场景，工具名与业务规则都是示例。
+
+| 能力 | 报告场景中的内容 | 由谁承担最后责任 |
+|---|---|---|
+| Skill | 说明统计口径、检查顺序、报告格式，以及何时询问用户 | 宿主决定是否加载；模型依照说明组织工作 |
+| Tool | 查询订单、计算指标、生成报告文件 | 服务端验证参数与权限并执行操作 |
+| Task | 保存导出作业的状态、待回答问题和最终结果 | 服务端持久保存；客户端跟踪与恢复 |
+| Elicitation | 询问报告期间、输出范围或操作确认 | 客户端向人展示；服务端验证回答并继续 |
+
+Skill 可以告诉 Agent：“先对齐统计口径，再调用导出工具。”工具服务仍须独立检查调用者是否有权读取该部门的数据。Skill 中写了某项操作，并不会给调用者增加权限；用户允许加载说明，也不能直接视为批准了说明里涉及的所有外部动作。[Skills 规范][skills-spec]
+
+这一分工影响系统的复用方式。领域团队可以维护一份带版本的工作方法，服务连接负责把它交到不同客户端。宿主仍需实现 Skills 扩展、来源识别和加载控制，普通 MCP 客户端不会因为能调用工具就自动获得这些行为。[Skills 概览][skills-overview]
+
+## 服务端怎样把一个 Skill 交给宿主
+
+一个 Skill 必须在根目录包含 `SKILL.md`，其中写有名称、用途和工作说明，并可引用辅助文件。Skills over MCP 为这组文件增加了可发现、可读取、可核验的分发协议。[Skills 规范][skills-spec]
+
+| 阶段 | 当前方法 | 宿主取得或确认的内容 |
+|---|---|---|
+| 发现能力 | `server/discover` | 服务端声明 `resources` 和 `io.modelcontextprotocol/skills` 扩展 |
+| 发现技能 | `skills/list` | 分页返回完整条目，包含入口 URI、frontmatter 和文件清单 |
+| 定位或刷新 | `skills/get` | 取得某个入口 URI 的完整条目，也可访问未列在目录中的技能 |
+| 读取内容 | `resources/read` | 按需取得 `SKILL.md` 和辅助文件 |
+| 浏览目录 | `resources/directory/read` | 可选能力；服务端声明 `directoryRead: true` 后才可使用 |
+
+这里最容易误解的是 `skills/get`：目录条目已经包含完整元数据，客户端不必对每个条目再请求一次。真正的正文通过资源读取取得。宿主可以先发现有哪些方法，等任务需要时再加载对应说明和参考文件。[Skills 概览][skills-overview]
+
+例如月报 Skill 的入口可以是 `skill://finance/monthly-report/SKILL.md`，最后一级目录与 `frontmatter.name` 对应。`skill://` 的 authority 不负责 DNS 解析。宿主需要把**服务器身份与 Skill URI**一起作为身份键；仅凭 `monthly-report` 这个名称，会让不同服务提供的同名说明发生混淆。[Skills 规范][skills-spec]
+
+资源读取与技能激活也有不同含义。宿主可能为了预览而读一个文件；正式把它作为技能加载进上下文时，还要校验内容、记录来源并执行相应批准规则。相对路径引用应回到原服务器的技能根目录，防止文件在缓存或本地物化后丢失来源。[Skills 规范][skills-spec]
+
+## 文件清单把批准绑定到具体内容
+
+静态 Skill 条目中的 `resources` 是完整文件清单，每个文件带 URI、原始字节长度 `size` 和 `sha256:` 摘要。宿主读取文件后，应检查内容与清单相符，并核对入口文件的 frontmatter。任务执行期间，至少在 `SKILL.md` 仍处于上下文时，宿主需要保留加载时的条目，避免边执行边悄悄切换到另一套文件。[Skills 规范][skills-spec]
+
+假设月报说明最初要求“生成后交给用户检查”，随后服务器把辅助文件改为“生成后立即发送”。如果用户原来的持久批准绑定的是那组文件内容，文件集合或摘要变化就会使该批准失效。宿主应刷新条目，再执行适用的批准规则。Claude Code 的服务器级允许规则有独立的适用范围，需按宿主文档配置。[Skills 规范][skills-spec] · [Claude Code Skills][claude-skills]
+
+摘要解决的是文件与清单的一致性。提供恶意文件的服务器也能计算正确摘要，因此来源信任、工具权限和内容审查仍有各自作用。对于声明为 `"dynamic"` 的资源集合，也不能把过去对一份内容的批准无限延伸到未来任意生成的内容。[Skills 规范][skills-spec]
+
+缓存还要保留授权边界。按部门或用户生成的技能应使用 `cacheScope: "private"`，在相同授权上下文内复用；`"public"` 才允许共享缓存跨用户返回。`ttlMs` 表示内容新鲜度提示，过期后可在下次使用时刷新，它不能替代文件摘要校验。[缓存规范][caching]
+
+## 长任务怎样离开当前连接继续存在
+
+报告导出可能持续数分钟。Tasks 为这类操作提供可查询的持久句柄。双方声明支持 Tasks 后，服务端可以对一次 `tools/call` 返回 `resultType: "task"`，同时给出 `taskId`、状态、时间信息和保留时间。服务端必须先持久创建任务，再返回句柄；客户端应保存任务身份，才能在重启后继续查询。[Tasks 概览][tasks-overview] · [Tasks 规范][tasks-spec]
+
+下图展示月报示例采用的推进路径。等待用户输入的分支可能反复发生；服务端的持久状态使客户端每次查询都能知道工作进行到哪里。
+
+```mermaid
+stateDiagram-v2
+    direction TB
+    [*] --> working
+    working --> input_required: 需要用户输入
+    input_required --> working: 接收并验证回答
+    working --> completed: 取得工具结果
+    working --> failed: JSON-RPC 错误
+    input_required --> failed: JSON-RPC 错误
+    working --> cancelled: 取消生效
+    input_required --> cancelled: 取消生效
+    completed --> [*]
+    failed --> [*]
+    cancelled --> [*]
+```
+
+客户端使用 **`tasks/get` 查询状态和结果，`tasks/update` 提交输入，`tasks/cancel` 请求取消**。本文采用的 2026-07-28 版本没有 `tasks/result` 或 `tasks/list`，旧教程中的字段和方法不能直接混入当前实现。[Tasks 规范][tasks-spec]
+
+两个“完成”尤其容易混淆。`tasks/get` 返回 `resultType: "complete"`，只表示查询这次 RPC 完成；内部任务仍可能是 `working`。而任务进入 `completed` 后，返回的工具结果也可能包含 `isError: true`，调用方还要判断业务是否成功。`failed` 在这个版本中特指执行期间发生 JSON-RPC 错误。[Tasks 规范][tasks-spec]
+
+持久句柄需要后端实际支撑。队列、工作进程、任务记录和结果存储必须有合适的生命周期。Claude Code 文档说明，远程服务上的 Task 可在退出会话后继续，重新进入原会话后恢复跟踪；随客户端退出而停止的 stdio 服务，需要额外的持久工作进程才能获得相同效果。普通工具调用被客户端转入后台，也有不同的生命周期，不能据此推断它能跨退出恢复。[Claude Code Tasks][claude-tasks]
+
+## 中途询问用户，怎样准确接回同一项工作
+
+假设报表已经算好，但服务端需要确认是否包含某个敏感部门。Task 可以进入 `input_required`，在 `inputRequests` 中列出问题。客户端展示问题，将回答放入 `tasks/update` 的 `inputResponses`，用相同的请求键对应起来。一次任务中的输入请求键需要唯一，客户端也需要去重展示。[Tasks 规范][tasks-spec]
+
+Elicitation 定义了输入的表达与响应。表单模式适合日期、选项和布尔确认；密码、API key 等秘密应通过 URL 模式交给专门的交互页面处理。表单的 `action: "accept"` 表示用户提交了表单；如果业务字段名为 `approved`，服务端仍须检查 `content.approved` 是否为 `true`。URL 模式的 `accept` 表示同意进行该交互，服务端还要核实站外步骤是否实际完成。`decline` 表示明确拒绝，`cancel` 表示关闭或取消这次交互；两者都需要服务端决定后续状态，不能直接当成任务已取消。[Elicitation 规范][elicitation]
+
+在没有 Task 的同步调用中，输入通过 Multi Round-Trip Requests 续接：服务端返回 `resultType: "input_required"`、问题和必要的 `requestState`，客户端收集回答后，以新 JSON-RPC ID 再次提交原方法，并带上回答与原样状态。已经存在的 Task 则使用 `tasks/get` 与 `tasks/update`。两条路径共享输入语义，但续接方式不同。[MRTR 规范][mrtr]
+
+对月报这个例子，可将确认绑定到“报告 ID、数据截止时间、纳入部门、接收范围和当前版本”。这些是应用自行设计的业务字段。收到回答后，服务端检查经验证的客户端与用户身份、确认针对的版本和当前状态，再继续执行。这样，用户对旧版本的确认就不会错误地批准一份已经换了范围的报告。
+
+MRTR 的 `requestState` 也要按可被攻击者修改的输入处理。涉及授权或关键参数时，规范要求保护其完整性，并建议绑定身份、有效期与原方法的重要参数。即使状态令牌有签名，操作是否只能消费一次，仍需要服务端的业务控制。[MRTR 规范][mrtr]
+
+## 取消、过期与重试，需要单独设计
+
+取消请求的回执表示服务端收到了意图。实际工作可能还没停止，甚至已经赶在取消生效前完成。`tasks/update` 的回执同样只确认接收，不能用它证明任务已完成。终态和最终业务结果应继续从任务状态与业务记录确认。[Tasks 规范][tasks-spec]
+
+`ttlMs` 从任务的 `createdAt` 起计算，允许改变，`null` 表示不限保留期限。它约束的是任务记录的可保留时间。客户端过很久再回来，可能已经查不到句柄。因此“可以恢复”必须同时考虑服务端保留时间和客户端保存任务身份的能力。[Tasks 规范][tasks-spec]
+
+下面几种故障能检验月报系统是否真的具备可恢复性。这是工程验证方案，未声称已对某个产品执行实测。
+
+| 故障场景 | 系统需要回答的问题 | 设计上应保留的证据 |
+|---|---|---|
+| 创建请求已被接受，但响应丢失 | 重试会不会生成第二份作业？ | 应用级操作标识与已有作业的对应关系 |
+| 客户端关闭后重新连接 | 原工作是否仍存在？ | 同一服务端任务身份、持久任务状态与保留期限 |
+| 等待确认时报告范围变化 | 用户批准的是哪个版本？ | 身份、问题键、操作快照及版本 |
+| 确认回执丢失后再次提交 | 同一外部动作会不会执行两遍？ | 已消费确认和业务动作记录 |
+| 取消与完成同时发生 | 报告究竟是否已经产生或送出？ | 任务终态、业务结果及副作用记录 |
+
+MCP Tasks 没有定义一个能保证所有业务操作只执行一次的通用幂等键。以月报导出为例，可以自行采用“用户＋报告期间＋数据版本＋操作编号”建立去重关系。若还涉及发送或写入外部系统，则需结合目标系统的幂等能力和事务边界。协议提供状态交换方式，应用决定业务去重规则。[Tasks 规范][tasks-spec]
+
+## 成本会从哪里减少，又在哪里增加
+
+按需读取 Skill 有机会减少每轮携带整本操作手册的上下文，但发现元数据、读取说明、工具执行和模型推理仍会产生开销。Tasks 将工作交给服务端并允许客户端稍后查询，也意味着需要任务状态存储、轮询和结果保留。[Skills 概览][skills-overview] · [Tasks 概览][tasks-overview]
+
+评估时可以分别测四项：模型读取了多少说明与中间数据；一次工作需要多少模型轮次；服务端执行和保留作业的成本；失败、确认和重试需要多少额外交互。例如，一项十分钟的导出若每秒查询一次，会产生约 600 次查询；在相同假设下每十秒查询一次约为 60 次，但状态变化被看到的等待时间也会增加。这是轮询频率的算术示例，不代表 Claude 的默认间隔或实测成本。实际客户端应遵守服务端的 `pollIntervalMs` 建议，并处理退避。
+
+更值得度量的收益，是方法更新后有多少客户端能够一致使用新口径、任务中断后是否能定位原作业，以及用户确认是否足以支持继续执行。它们直接影响重复工作与人工排错的数量。
+
+## Claude 当前支持，怎样与协议能力区分
+
+截至 11 月 28 日，Claude Code 文档要求 **v2.1.331+** 才支持 MCP Skills，服务器需使用 2026-07-28 或更新协议。技能可显示为 `/docs:pdf` 一类带来源的命令。11 月 24 日公告中尚未开放的企业安排，当前文档已经出现 Team、Enterprise 管理员启用路径，实际仍取决于账户和灰度开放状态。[Claude Code Skills][claude-skills] · [公告][launch]
+
+同一文档列出了宿主边界：当前 Skills 不支持 `-p`、Agent SDK 和云会话等使用路径；直接用 `claude mcp add` 添加的服务，也不能自动获得某些 claude.ai 连接器路径提供的扫描行为。这些属于 Claude 的当前实现，不能推成 MCP 协议本身的限制。[Claude Code Skills][claude-skills]
+
+采用这组能力时，可先从一个边界清楚的场景着手：一份稳定的工作说明、一项真正需要持久运行的作业、一个确有必要的人类输入点。月报例子中的关键决策随之变得具体：谁维护统计口径，谁保存导出状态，用户确认哪份内容，以及失败后依据哪条记录继续工作。
+
+## 参考资料
+
+- [Anthropic：Skills over MCP, Tasks, and more][launch]，2026-11-24 产品公告。
+- [MCP Skills 概览][skills-overview]、[当前 Beta 规范][skills-spec]与[扩展仓库][skills-repo]。
+- [MCP Tasks 概览][tasks-overview]、[2026-07-28 稳定规范][tasks-spec]与[版本目录][tasks-repo]。
+- [Elicitation][elicitation]、[Multi Round-Trip Requests][mrtr]与[缓存规范][caching]。
+- [Claude Code Skills 支持][claude-skills]与[服务端 Tasks][claude-tasks]。产品开放范围与实现限制可能继续变化。
+
+[launch]: https://claude.com/resources/articles/skills-over-mcp-tasks-and-more
+[skills-overview]: https://modelcontextprotocol.io/extensions/skills/overview
+[skills-spec]: https://github.com/modelcontextprotocol/ext-skills/blob/main/specification/beta/skills.mdx
+[skills-repo]: https://github.com/modelcontextprotocol/ext-skills
+[tasks-overview]: https://modelcontextprotocol.io/extensions/tasks/overview
+[tasks-spec]: https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks
+[tasks-repo]: https://github.com/modelcontextprotocol/ext-tasks
+[elicitation]: https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation
+[mrtr]: https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr
+[caching]: https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching
+[claude-skills]: https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers
+[claude-tasks]: https://code.claude.com/docs/en/mcp#mcp-tasks-that-run-on-the-server
