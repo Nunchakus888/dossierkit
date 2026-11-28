@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <title>Claude Artifacts 桌面应用：独立窗口、按版授权与持续更新</title>
+  <rect width="1200" height="630" fill="#F3EEE7"/>
+  <rect width="1200" height="14" fill="#633F34"/>
+  <circle cx="1100" cy="85" r="250" fill="#E7D7CB"/>
+  <circle cx="1130" cy="605" r="220" fill="#DCE4D7"/>
+  <text x="70" y="100" fill="#633F34" font-family="Noto Sans, sans-serif" font-size="19" font-weight="700" letter-spacing="4">AGENT SYSTEMS · 03</text>
+  <text x="66" y="212" fill="#633F34" font-family="Noto Sans, sans-serif" font-size="65" font-weight="700">Claude Artifacts</text>
+  <text x="70" y="300" fill="#633F34" font-family="Noto Sans CJK SC, sans-serif" font-size="46" font-weight="700">让小工具走进桌面</text>
+  <rect x="70" y="342" width="85" height="6" rx="3" fill="#74836B"/>
+  <text x="70" y="404" fill="#78685C" font-family="Noto Sans CJK SC, sans-serif" font-size="24">独立窗口 · 按版授权 · 持续更新</text>
+  <text x="70" y="546" fill="#817465" font-family="Noto Sans CJK SC, sans-serif" font-size="18">Install as app  /  Mac 与 Windows</text>
+  <rect x="792" y="139" width="319" height="237" rx="18" fill="#D3C0AF"/>
+  <rect x="752" y="173" width="319" height="237" rx="18" fill="#FFFFFF" stroke="#C5B6A6" stroke-width="2"/>
+  <path d="M752 220 H1071" stroke="#E7DED4" stroke-width="2"/>
+  <circle cx="777" cy="197" r="5" fill="#B77A62"/>
+  <circle cx="795" cy="197" r="5" fill="#C6AC77"/>
+  <circle cx="813" cy="197" r="5" fill="#819177"/>
+  <rect x="781" y="245" width="72" height="72" rx="18" fill="#633F34"/>
+  <path d="M800 281 H834 M817 264 V298 M805 269 L829 293 M805 293 L829 269" stroke="#F4E8DC" stroke-width="4" stroke-linecap="round"/>
+  <rect x="877" y="251" width="157" height="12" rx="6" fill="#D4C8B9"/>
+  <rect x="877" y="278" width="112" height="10" rx="5" fill="#E7DFD4"/>
+  <rect x="781" y="343" width="253" height="12" rx="6" fill="#E7DFD4"/>
+  <rect x="781" y="369" width="188" height="10" rx="5" fill="#E7DFD4"/>
+  <path d="M912 410 V451" fill="none" stroke="#9AA58F" stroke-width="4"/>
+  <path d="M902 437 L912 451 L922 437" fill="none" stroke="#9AA58F" stroke-width="4" stroke-linecap="round"/>
+  <rect x="789" y="451" width="247" height="77" rx="17" fill="#74836B"/>
+  <path d="M813 473 L828 466 L843 473 V485 C843 495 836 501 828 505 C820 501 813 495 813 485 Z" fill="none" stroke="#F4F6EF" stroke-width="2.5"/>
+  <path d="M820 485 L826 491 L837 479" fill="none" stroke="#F4F6EF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="863" y="498" fill="#F4F6EF" font-family="Noto Sans CJK SC, sans-serif" font-size="23" font-weight="700">权限随版本确认</text>
+</svg>
