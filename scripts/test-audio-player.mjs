@@ -126,7 +126,7 @@ const chinese = { name: '普通话', lang: 'zh-CN', localService: true };
 const english = { name: 'English Natural', lang: 'en-US', localService: true };
 const clips = { 猫: 'assets/voice/cat_001.mp3', 猫头鹰: 'assets/voice/owl_001.mp3' };
 
-function harness({ synth = null, voices, manifest = { clips }, media = new Media() } = {}) {
+function harness({ synth = null, voices, manifest = { clips }, media = new Media(), narratorOptions = {} } = {}) {
   if (voices) { synth = new Synth(); synth.voices = voices; }
   const clock = new Clock();
   const states = [];
@@ -134,6 +134,7 @@ function harness({ synth = null, voices, manifest = { clips }, media = new Media
     element: media, manifest, synth, Utterance: synth ? Utterance : null,
     setTimer: clock.set, clearTimer: clock.clear,
     onState: state => states.push({ ...state }),
+    ...narratorOptions,
   });
   return { narrator, media, synth, clock, states,
     get latest() { return states.at(-1); },
@@ -142,6 +143,38 @@ function harness({ synth = null, voices, manifest = { clips }, media = new Media
 
 const flush = () => Promise.resolve();
 const namedError = name => Object.assign(new Error(name), { name });
+
+const flushTasks = () => new Promise(resolve => setImmediate(resolve));
+function preloadHarness({ manifest = { clips }, ...narratorOptions } = {}) {
+  const downloads = [];
+  const liveURLs = new Map();
+  const revoked = [];
+  let nextURL = 0;
+  const h = harness({ manifest, narratorOptions: {
+    fetcher: (url, options) => {
+      const request = { ...deferred(), url, options };
+      downloads.push(request);
+      return request.promise;
+    },
+    BlobConstructor: Blob,
+    createObjectURL: blob => {
+      const url = `blob:unit-test-${++nextURL}`;
+      liveURLs.set(url, blob);
+      return url;
+    },
+    revokeObjectURL: url => { revoked.push(url); liveURLs.delete(url); },
+    ...narratorOptions,
+  } });
+  return { ...h, get latest() { return h.latest; }, downloads, liveURLs, revoked,
+    respond(index, data = 'data', type = 'audio/mpeg') {
+      const blob = new Blob([data], { type });
+      downloads[index].resolve({ ok: true,
+        headers: { get: name => name === 'content-length' ? String(blob.size) : name === 'content-type' ? type : null },
+        blob: async () => blob,
+      });
+    },
+  };
+}
 
 test('voice selection rejects English and missing language instead of guessing by name', () => {
   assert.equal(chooseChineseVoice([]), null);
@@ -167,16 +200,18 @@ test('a recording starts synchronously in the click stack without any speech eng
   insideClick = false;
   assert.equal(h.media.requests.length, 1);
   assert.equal(h.media.requests[0].src, clips.猫);
+  assert.equal(h.media.requests[0].playbackRate, 1);
   assert.equal(h.media.muted, false);
   assert.equal(h.media.volume, 1);
   assert.equal(h.latest.source, 'recording');
   assert.equal(h.latest.state, 'loading');
 });
 
-test('recording state reflects playback events and no start timeout fires after playing', () => {
+test('slow recording requests keep the original speed and playback events clear the startup timeout', () => {
   const h = harness();
   h.narrator.speak('猫', { slow: true });
-  assert.ok(h.media.playbackRate < 1);
+  assert.equal(h.media.playbackRate, 1);
+  assert.equal(h.media.requests[0].playbackRate, 1);
   h.media.fire('playing');
   assert.equal(h.latest.state, 'playing');
   h.clock.tick(20000);
@@ -199,7 +234,8 @@ test('NotAllowedError is blocked and retry immediately replays the same requeste
   insideRetry = false;
   assert.equal(h.media.requests.length, 2);
   assert.equal(h.media.requests[1].src, clips.猫);
-  assert.equal(h.media.requests[1].playbackRate, h.media.requests[0].playbackRate);
+  assert.equal(h.media.requests[0].playbackRate, 1);
+  assert.equal(h.media.requests[1].playbackRate, 1);
   h.media.fire('playing');
   assert.equal(h.latest.state, 'playing');
 });
@@ -397,8 +433,10 @@ test('recordings are primary and device mode explicitly opts into local speech',
   assert.equal(h.synth.utterances.length, 0);
   h.narrator.speak('猫', { device: true, slow: true });
   assert.equal(h.synth.utterances.length, 1);
-  assert.ok(h.synth.utterances[0].rate < 1);
+  assert.equal(h.synth.utterances[0].rate, 0.9);
   assert.equal(h.media.src, '');
+  h.narrator.speak('猫', { device: true });
+  assert.equal(h.synth.utterances.at(-1).rate, 0.97);
 });
 
 test('a current speech interruption finishes the active state instead of sticking on playing', () => {
@@ -409,4 +447,246 @@ test('a current speech interruption finishes the active state instead of stickin
   h.synth.cancel();
   h.clock.tick(10000);
   assert.equal(h.latest.state, 'idle');
+});
+
+test('device speech fixes only the four length contexts while preserving the original manifest key', () => {
+  const text = '长尾巴，长长的翅膀，长名字，长的名字。小猫长大，长城。';
+  const h = harness({ voices: [chinese], manifest: { clips: { [text]: clips.猫 } } });
+  h.narrator.speak(text);
+  assert.equal(h.media.requests[0].src, clips.猫);
+  h.narrator.speak(text, { device: true });
+  assert.equal(h.synth.current.text, '常尾巴，常常的翅膀，常名字，常的名字。小猫长大，长城。');
+  h.narrator.retry();
+  assert.equal(h.synth.current.text, '常尾巴，常常的翅膀，常名字，常的名字。小猫长大，长城。');
+});
+
+test('prepare deduplicates safe manifest assets without playing or changing visible state', async () => {
+  const h = preloadHarness({ manifest: { clips: {
+    ...clips, 小猫: clips.猫,
+    外站: 'https://example.com/cat.mp3', 跨域: '//example.com/assets/voice/cat.mp3',
+    上级: 'assets/voice/../cat.mp3', 参数: 'assets/voice/cat.mp3?token=x',
+  } } });
+  const first = h.narrator.prepare(['猫', '猫', '小猫', '猫头鹰', '外站', '跨域', '上级', '参数']);
+  const second = h.narrator.prepare(['猫', '猫头鹰']);
+  assert.deepEqual(h.downloads.map(request => request.url), [clips.猫, clips.猫头鹰]);
+  assert.ok(h.downloads.every(request => request.options.cache === 'force-cache'));
+  assert.equal(h.media.requests.length, 0);
+  assert.equal(h.states.length, 0);
+  h.respond(0);
+  h.respond(1);
+  await Promise.all([first, second]);
+  await h.narrator.prepare(['猫', '猫头鹰']);
+  assert.equal(h.downloads.length, 2);
+  assert.equal(h.liveURLs.size, 2);
+  assert.equal(h.media.requests.length, 0);
+  assert.equal(h.states.length, 0);
+  assert.equal(h.clock.timers.size, 0);
+});
+
+test('a prepared recording starts from its Blob synchronously, including slow mode without TTS', async () => {
+  const h = preloadHarness();
+  const prepared = h.narrator.prepare(['猫']);
+  h.respond(0);
+  await prepared;
+  let insideClick = false;
+  h.media.onPlay = () => assert.equal(insideClick, true);
+  insideClick = true;
+  h.narrator.speak('猫', { slow: true });
+  insideClick = false;
+  assert.equal(h.media.requests.length, 1);
+  assert.ok(h.liveURLs.has(h.media.requests[0].src));
+  assert.equal(h.media.requests[0].playbackRate, 1);
+  h.media.fire('playing');
+  h.clock.tick(20000);
+  assert.equal(h.latest.state, 'playing');
+});
+
+test('late preparation and old playback callbacks cannot replace the current question or restart stopped sound', async () => {
+  const h = preloadHarness();
+  const preparedCat = h.narrator.prepare(['猫']);
+  h.narrator.speak('猫');
+  assert.equal(h.media.requests[0].src, clips.猫, 'pending cache must not delay a tap');
+  const oldPlaying = h.media.onplaying;
+  h.narrator.speak('猫头鹰');
+  const statesBefore = h.states.length;
+  h.respond(0);
+  await preparedCat;
+  h.media.requests[0].reject(namedError('NotAllowedError'));
+  oldPlaying();
+  await flush();
+  assert.equal(h.media.src, clips.猫头鹰);
+  assert.equal(h.media.requests.length, 2);
+  assert.equal(h.states.length, statesBefore);
+  assert.equal(h.latest.state, 'loading');
+  const preparedOwl = h.narrator.prepare(['猫头鹰']);
+  h.narrator.stop();
+  const stoppedStates = h.states.length;
+  h.respond(1);
+  await preparedOwl;
+  assert.equal(h.media.src, '');
+  assert.equal(h.media.requests.length, 2);
+  assert.equal(h.states.length, stoppedStates);
+  h.narrator.speak('猫');
+  assert.ok(h.liveURLs.has(h.media.src));
+});
+
+test('network and explicit HTML preload failures stay silent, are not retried, and preserve direct playback', async () => {
+  for (const failure of ['network', 'html']) {
+    const h = preloadHarness();
+    const prepared = h.narrator.prepare(['猫']);
+    if (failure === 'network') h.downloads[0].reject(new Error('offline'));
+    else h.respond(0, '<html>not audio</html>', 'text/html; charset=utf-8');
+    await prepared;
+    await h.narrator.prepare(['猫']);
+    assert.equal(h.downloads.length, 1, failure);
+    assert.equal(h.states.length, 0, failure);
+    assert.equal(h.liveURLs.size, 0, failure);
+    h.narrator.speak('猫');
+    assert.equal(h.media.requests[0].src, clips.猫, failure);
+  }
+});
+
+test('preloading bounds both simultaneous downloads and queued work', async () => {
+  const texts = ['一', '二', '三', '四', '五', '六'];
+  const manifest = { clips: Object.fromEntries(texts.map((text, index) => [text, `assets/voice/clip_${index}.mp3`])) };
+  const h = preloadHarness({ manifest, cacheLimits: { maxClips: 2, maxBytes: 8 } });
+  const prepared = h.narrator.prepare(texts);
+  assert.equal(h.downloads.length, 2);
+  h.respond(0);
+  await flushTasks();
+  assert.equal(h.downloads.length, 3, 'only one slot was released');
+  h.respond(1);
+  await flushTasks();
+  assert.equal(h.downloads.length, 4);
+  h.respond(2);
+  h.respond(3);
+  await prepared;
+  assert.equal(h.downloads.length, 4, 'queue length is bounded by clip count plus concurrency');
+  assert.equal(h.liveURLs.size, 2);
+  const remaining = h.narrator.prepare(texts.slice(4));
+  assert.equal(h.downloads.length, 6, 'skipped work can be requested by a later render');
+  h.respond(4);
+  h.respond(5);
+  await remaining;
+  assert.equal(h.liveURLs.size, 2);
+});
+
+test('LRU eviction stays within count/bytes and never revokes the selected playing Blob', async () => {
+  const h = preloadHarness({
+    manifest: { clips: { ...clips, 狐狸: 'assets/voice/fox_001.mp3', 熊: 'assets/voice/bear_001.mp3' } },
+    cacheLimits: { maxClips: 2, maxBytes: 8 },
+  });
+  const initial = h.narrator.prepare(['猫', '猫头鹰']);
+  h.respond(0);
+  h.respond(1);
+  await initial;
+  const [catURL, owlURL] = h.liveURLs.keys();
+  h.narrator.speak('猫');
+  h.media.fire('playing');
+  const fox = h.narrator.prepare(['狐狸']);
+  h.respond(2);
+  await fox;
+  assert.deepEqual(h.revoked, [owlURL]);
+  assert.equal(h.media.src, catURL);
+  assert.equal(h.latest.state, 'playing');
+  assert.equal(h.liveURLs.size, 2);
+  assert.equal([...h.liveURLs.values()].reduce((total, blob) => total + blob.size, 0), 8);
+  h.narrator.stop();
+  const bear = h.narrator.prepare(['熊']);
+  h.respond(3);
+  await bear;
+  assert.ok(h.revoked.includes(catURL), 'stopped source is now safe to evict');
+  assert.equal(h.liveURLs.size, 2);
+});
+
+test('the byte limit evicts before the clip limit and rejects an oversized body', async () => {
+  const h = preloadHarness({ cacheLimits: { maxClips: 4, maxBytes: 6 } });
+  const prepared = h.narrator.prepare(['猫', '猫头鹰']);
+  h.respond(0);
+  h.respond(1);
+  await prepared;
+  assert.equal(h.liveURLs.size, 1, 'two 4-byte clips cannot fit in 6 bytes');
+  assert.equal(h.revoked.length, 1);
+  const oversized = preloadHarness({ cacheLimits: { maxBytes: 3 } });
+  const rejected = oversized.narrator.prepare(['猫']);
+  // No Content-Length: the actual decoded Blob size must also be checked.
+  oversized.downloads[0].resolve({ ok: true, blob: async () => new Blob(['four']) });
+  await rejected;
+  await oversized.narrator.prepare(['猫']);
+  assert.equal(oversized.liveURLs.size, 0);
+  assert.equal(oversized.downloads.length, 1);
+});
+
+test('missing preload platform features preserve immediate URL playback', async () => {
+  for (const feature of ['fetcher', 'BlobConstructor', 'createObjectURL', 'revokeObjectURL']) {
+    const h = preloadHarness({ [feature]: null });
+    await h.narrator.prepare(['猫']);
+    assert.equal(h.downloads.length, 0, feature);
+    h.narrator.speak('猫');
+    assert.equal(h.media.requests[0].src, clips.猫, feature);
+  }
+});
+
+test('a 9-second preload timeout releases download slots and ignores late data with or without abort support', async () => {
+  for (const AbortControllerConstructor of [AbortController, null]) {
+    const h = preloadHarness({ AbortControllerConstructor, cacheLimits: { concurrency: 1 } });
+    const prepared = h.narrator.prepare(['猫', '猫头鹰']);
+    assert.equal(h.downloads.length, 1);
+    h.clock.tick(8999);
+    assert.equal(h.downloads.length, 1);
+    h.clock.tick(1);
+    await flushTasks();
+    assert.equal(h.downloads.length, 2, 'timeout must release the slot even if fetch never settles');
+    if (AbortControllerConstructor) assert.equal(h.downloads[0].options.signal.aborted, true);
+    else assert.equal(h.downloads[0].options.signal, undefined);
+    h.respond(1);
+    await prepared;
+    h.respond(0);
+    await flushTasks();
+    assert.equal(h.liveURLs.size, 1, 'late response cannot join the cache');
+    assert.equal(h.media.requests.length, 0);
+    assert.equal(h.states.length, 0);
+    await h.narrator.prepare(['猫']);
+    assert.equal(h.downloads.length, 2, 'timed-out clips are not endlessly retried');
+    h.narrator.speak('猫');
+    assert.equal(h.media.src, clips.猫);
+  }
+});
+
+test('bad cached audio is evicted and an explicit retry synchronously plays the original URL', async () => {
+  const h = preloadHarness();
+  const prepared = h.narrator.prepare(['猫']);
+  h.respond(0, 'data', 'application/octet-stream');
+  await prepared;
+  h.narrator.speak('猫');
+  const failedURL = h.media.src;
+  h.media.error = { code: 3 };
+  h.media.fire('error');
+  assert.equal(h.latest.state, 'error');
+  assert.equal(h.media.src, '');
+  assert.deepEqual(h.revoked, [failedURL]);
+  assert.equal(h.liveURLs.size, 0);
+  await h.narrator.prepare(['猫']);
+  assert.equal(h.downloads.length, 1);
+  let insideClick = false;
+  h.media.onPlay = () => assert.equal(insideClick, true);
+  insideClick = true;
+  h.narrator.retry();
+  insideClick = false;
+  assert.equal(h.media.requests.at(-1).src, clips.猫);
+});
+
+test('permission denial keeps a healthy cached Blob for the next explicit retry', async () => {
+  const h = preloadHarness();
+  const prepared = h.narrator.prepare(['猫']);
+  h.respond(0);
+  await prepared;
+  h.narrator.speak('猫');
+  const cachedURL = h.media.src;
+  h.media.requests[0].reject(namedError('NotAllowedError'));
+  await flush();
+  assert.equal(h.latest.state, 'blocked');
+  assert.equal(h.revoked.length, 0);
+  h.narrator.retry();
+  assert.equal(h.media.requests.at(-1).src, cachedURL);
 });

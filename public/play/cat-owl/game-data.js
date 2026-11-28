@@ -179,6 +179,56 @@ export const LESSONS = [
   },
 ];
 
+// Source cards reuse real lesson identities and numbers. A source's long name
+// is part of the word game; only its physical head or body enters the picture.
+function lessonSource(id) {
+  const index = LESSONS.findIndex(lesson => lesson.id === id);
+  if (index < 0) throw new RangeError(`Unknown source lesson: ${id}`);
+  const source = LESSONS[index];
+  return { id: source.id, round: index + 1, head: source.head, body: source.body, name: source.answer };
+}
+
+const sourceHint = '先念取头那张卡片的完整名字，加一个“头”字，再念取身体那张卡片的完整名字。名字里有几个“头”字，不代表真的有几个头哦。';
+const sourceLessons = [
+  {
+    id: 'eagle-from-rounds-four-six',
+    head: 'eagle',
+    body: 'owl',
+    phase: '来源名字接龙',
+    question: '拿第4张的头，装到第6张的身体上，会叫什么？',
+    answer: '鹰头猫头鹰头猫头鹰',
+    choices: ['鹰头猫头鹰', '鹰头猫头鹰头猫头鹰', '鹰头猫头鹰头鹰头猫'],
+    hint: sourceHint,
+    explanation: '第四张“鹰头猫”提供头，第六张“鹰头猫头鹰”提供身体。来源名字接龙：鹰头猫、头、鹰头猫头鹰，叫“鹰头猫头鹰头猫头鹰”。图上仍然只有一个头和一个身体。',
+    segments: ['鹰头猫', '头', '鹰头猫头鹰'],
+    speech: '拿第四张图的头，装到第六张图的身体上。这次，把两张来源卡的完整名字接起来。你会怎么叫它？',
+    sources: { head: lessonSource('eagle-headed-cat'), body: lessonSource('eagle-headed-owl') },
+  },
+  {
+    id: 'cat-from-rounds-five-seven',
+    head: 'cat',
+    body: 'cat',
+    phase: '来源名字接龙',
+    question: '拿第5张的头，装到第7张的身体上，会叫什么？',
+    answer: '猫头猫头鹰头猫头鹰头猫',
+    choices: ['猫头猫头鹰头猫头鹰头猫', '猫', '猫头鹰头猫头猫头猫头鹰'],
+    hint: sourceHint,
+    explanation: '第五张“猫头猫头鹰”提供头，第七张“猫头鹰头猫”提供身体。来源名字接龙：猫头猫头鹰、头、猫头鹰头猫，叫“猫头猫头鹰头猫头鹰头猫”。看起来是一只猫，长名字记的是它的来源。',
+    segments: ['猫头猫头鹰', '头', '猫头鹰头猫'],
+    speech: '拿第五张图的头，装到第七张图的身体上。再试一次，把两张来源卡的完整名字接起来吧。',
+    sources: { head: lessonSource('cat-headed-owl'), body: lessonSource('owl-headed-cat') },
+  },
+];
+for (const lesson of sourceLessons) {
+  if (lesson.head !== lesson.sources.head.head || lesson.body !== lesson.sources.body.body) {
+    throw new Error(`Source parts do not match the result: ${lesson.id}`);
+  }
+  if (lesson.answer !== `${lesson.sources.head.name}头${lesson.sources.body.name}` || new Set(lesson.choices).size !== 3) {
+    throw new Error(`Invalid source-name choices: ${lesson.id}`);
+  }
+  LESSONS.push(lesson);
+}
+
 /** Optional grown-up-and-child bonus; never required to finish the main game. */
 export const BONUS = [
   {

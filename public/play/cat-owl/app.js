@@ -1,8 +1,8 @@
 import { animalSVG } from './animals.js';
-import { ANIMALS, LESSONS, BONUS, makeName, explainMix } from './game-data.js?v=2';
-import { SPEECH, bonusSpeech } from './voice-lines.js?v=3';
-import { VOICE_MANIFEST } from './voice-manifest.js?v=3';
-import { createNarrator } from './audio-player.js?v=2';
+import { ANIMALS, LESSONS, BONUS, makeName, explainMix } from './game-data.js?v=4';
+import { SPEECH, QUIZ_SPEECH, bonusSpeech } from './voice-lines.js?v=4';
+import { VOICE_MANIFEST } from './voice-manifest.js?v=4';
+import { createNarrator } from './audio-player.js?v=4';
 
 const $ = (selector) => document.querySelector(selector);
 const app = $('#app');
@@ -37,7 +37,7 @@ function readProgress() {
   } catch { return { completed: 0, sound: false }; }
 }
 const saved = readProgress();
-const state = { mode: 'home', round: 0, completed: saved.completed, sound: saved.sound, answered: false, chosen: null, feedback: '', quizStage: 'guess', head: 'cat', body: 'owl', bonus: 0, literal: false };
+const state = { mode: 'home', round: 0, completed: saved.completed, sound: saved.sound, answered: false, chosen: null, feedback: '', quizStage: 'guess', hintRequested: false, hintStep: 'head', hintAttempt: null, hintFeedback: '', sourceFocus: '', head: 'cat', body: 'owl', bonus: 0, literal: false };
 let toastTimer;
 let lastFocusedElement;
 const narrator = createNarrator({ element: $('#narration-audio'), manifest: VOICE_MANIFEST, onState: updateAudioState });
@@ -110,23 +110,66 @@ function homeHTML() {
     ${resume ? `<button class="tiny-action" type="button" data-action="restart">从第一轮开始</button>` : ''}
   </section>`;
 }
+function quizStepsHTML() {
+  const current = ['guess', 'hint', 'choices'].indexOf(state.quizStage);
+  return `<ol class="quiz-steps" aria-label="先猜一猜，需要时找线索，再选名字">${[
+    ['eye', '猜一猜'], ['bulb', '找线索'], ['check', '选名字'],
+  ].map(([symbol, label], index) => {
+    const done = state.answered || (index < current && (index !== 1 || state.hintRequested));
+    return `<li class="quiz-step ${!state.answered && index === current ? 'is-current' : done ? 'is-done' : ''}"${!state.answered && index === current ? ' aria-current="step"' : ''}><span class="quiz-step-icon">${icon(done ? 'check' : symbol)}</span><span>${label}</span></li>`;
+  }).join('')}</ol>`;
+}
+function hintPartArt(id, part) {
+  // Crop the existing drawing to the part being compared, without revealing the
+  // other part's identity or introducing a second set of illustration assets.
+  const svg = art(id, id, `${ANIMALS[id].name}的${part === 'head' ? '头' : '身体'}`, '', part === 'head');
+  return svg.replace('viewBox="0 0 360 400"', `viewBox="${part === 'head' ? '72 108 216 190' : '83 198 230 190'}"`);
+}
+function hintGameHTML() {
+  const done = state.hintStep === 'done';
+  const part = state.hintStep;
+  const completionCue = LESSONS[state.round].sources ? QUIZ_SPEECH.sourceBothFound : QUIZ_SPEECH.bothFound;
+  const cue = done ? completionCue : part === 'head' ? QUIZ_SPEECH.lookHead : QUIZ_SPEECH.lookBody;
+  const title = done ? '头和身体，都找到啦！' : part === 'head' ? '找找头：和谁最像？' : '找找身体：和谁最像？';
+  return `<section class="part-hint-game ${done ? 'is-complete' : ''}" aria-label="可选的找头和身体小游戏" data-hint-step="${part}">
+    <div class="part-hint-heading"><h2 tabindex="-1">${title}</h2><button class="icon-button" type="button" data-action="speak" data-text="${escapeHTML(cue)}" aria-label="听找找看怎么玩" title="听一听">${icon('sound')}</button></div>
+    <div class="part-hint-progress" aria-label="找找看进度"><span class="${part !== 'head' ? 'is-found' : ''}">${icon(part !== 'head' ? 'check' : 'eye')}找找头</span><span class="${done ? 'is-found' : ''}">${icon(done ? 'check' : 'eye')}找找身体</span></div>
+    ${done ? `<p class="part-hint-complete" role="status" aria-live="polite">${escapeHTML(completionCue)}</p>` : `<div class="part-hint-cards" role="group" aria-label="选择最像的${part === 'head' ? '头' : '身体'}">${ids.map(id => `<button class="part-hint-card ${state.hintAttempt === id ? 'is-try' : ''}" type="button" data-action="hint-part" data-part-kind="${part}" data-animal="${id}" aria-label="选择${ANIMALS[id].name}的${part === 'head' ? '头' : '身体'}"><span class="part-hint-art ${part === 'body' ? 'is-body' : ''}">${hintPartArt(id, part)}</span><span>${ANIMALS[id].name}</span></button>`).join('')}</div>`}
+    ${state.hintFeedback && !done ? `<p class="part-hint-feedback" role="status" aria-live="polite">${escapeHTML(state.hintFeedback)}</p>` : ''}
+    ${!done ? '<p class="part-hint-optional">也可以直接去选名字，不用全部找完。</p>' : ''}
+  </section>`;
+}
+function sourceStageHTML(q, focusedPart) {
+  return `<div class="animal-stage source-stage"><p class="source-stage-title">从这两张图里取一部分</p><p class="source-rule">这两轮按来源的<strong>完整名字</strong>接龙。<br>名字变长，图上仍只有一个头和一个身体。</p><div class="source-cards" aria-label="头和身体的来源">${['head', 'body'].map(part => {
+    const source = q.sources[part];
+    const label = part === 'head' ? '头' : '身体';
+    return `<div class="source-card source-for-${part}" data-source-id="${source.id}" data-source-round="${source.round}"><button class="source-card-select" type="button" data-action="source-part" data-source-part="${part}" aria-pressed="${focusedPart === part}" aria-label="点亮第${source.round}张取来的${label}"><span class="source-card-tag">第${source.round}张 · 取${label}</span>${art(source.head, source.body, `第${source.round}张：${source.name}，只取${label}`, 'source-animal')}<span class="source-card-name">${escapeHTML(source.name)}</span><span class="source-card-action">${icon('eye')}点亮${label}</span></button><button class="source-name-speaker" type="button" data-action="speak" data-text="${escapeHTML(source.name)}" aria-label="听第${source.round}张的名字：${escapeHTML(source.name)}">${icon('sound')}听来源名字</button></div>`;
+  }).join('')}</div><p class="source-image-note">淡色部分留在原图，只取亮着的部分。</p><div class="source-result ${focusedPart ? `is-lit-${focusedPart}` : ''}" aria-label="取出的头和身体组成的结果"><p class="source-result-title">拼到一起 ↓</p>${art(q.head, q.body, '从两张来源图取来的一个头和一个身体', 'source-result-animal')}<div class="source-result-legend"><span>头来自第${q.sources.head.round}张</span><span>身体来自第${q.sources.body.round}张</span></div></div></div>`;
+}
 function quizHTML() {
   const q = LESSONS[state.round];
-  // Only create the answer choices after the child explicitly asks for them.
-  // Keeping them out of the DOM also prevents screen readers from spoiling a guess.
+  // Answer choices do not exist in the DOM until an explicit request. The hint
+  // cards identify individual parts only; they never show the combined answer.
   const choices = !state.answered && state.quizStage === 'choices' ? `<div class="choices" aria-label="选择一个名字">${q.choices.map((choice, index) => `<div class="choice-row ${state.chosen === index ? 'is-try' : ''}"><button class="choice-button" type="button" data-action="answer" data-choice="${index}"><span class="choice-index" aria-hidden="true">${String.fromCharCode(65 + index)}</span><span>${escapeHTML(choice)}</span></button><button class="choice-speaker" type="button" data-action="speak" data-text="${escapeHTML(choice)}" aria-label="听选项${String.fromCharCode(65 + index)}：${escapeHTML(choice)}" title="听这个名字">${icon('sound')}</button></div>`).join('')}</div>` : '';
-  const hint = !state.answered && state.quizStage !== 'guess' ? `<aside class="observation-hint" aria-label="观察小线索"><div class="hint-heading"><span>${icon('bulb')}观察小线索</span><button class="icon-button" type="button" data-action="speak" data-text="${escapeHTML(q.hint)}" aria-label="再听一遍提示" title="听提示">${icon('sound')}</button></div><p tabindex="-1">${escapeHTML(q.hint)}</p></aside>` : '';
-  const revealTitle = state.chosen === null ? '原来是这样呀！' : state.round === LESSONS.length - 1 ? '哈哈，是老朋友！' : '你发现啦！';
+  const hint = !state.answered && state.quizStage === 'hint' ? `<aside class="observation-hint" aria-label="观察小线索"><div class="hint-heading"><span>${icon('bulb')}观察小线索</span><button class="icon-button" type="button" data-action="speak" data-text="${escapeHTML(q.hint)}" aria-label="再听一遍提示" title="听提示">${icon('sound')}</button></div><p tabindex="-1">${escapeHTML(q.hint)}</p></aside>` : '';
+  const hintGame = !state.answered && state.quizStage === 'hint' ? hintGameHTML() : '';
+  const revealTitle = q.id === 'back-to-cat' ? '哈哈，是老朋友！' : '你发现啦！';
   const answer = state.answered ? `<div class="answer-reveal" role="status" aria-live="polite"><div class="feedback-title">${icon('star', true)}${revealTitle}</div><div class="answer-heading"><p class="revealed-name" tabindex="-1">${escapeHTML(q.answer)}</p><button class="icon-button" type="button" data-action="speak" data-text="${escapeHTML(q.answer)}" aria-label="听答案：${escapeHTML(q.answer)}" title="听答案">${icon('sound')}</button></div>${q.segments.length > 1 ? partsHTML(q.segments) : ''}<p class="explanation">${escapeHTML(q.explanation)}</p></div><button class="primary-button next-button" data-action="next" type="button">${state.round === LESSONS.length - 1 ? '收下我的小星星' : '看看下一位朋友'}${icon('sparkle')}</button>` : '';
-  const actions = !state.answered ? `<div class="guess-actions"><button class="primary-button reveal-button" data-action="reveal" type="button">${icon('eye')}我猜好啦，揭晓</button>${state.quizStage === 'guess' ? `<button class="secondary-button hint-button" data-action="hint" type="button">${icon('bulb')}给我一点提示</button>` : state.quizStage === 'hint' ? `<button class="secondary-button choices-button" data-action="choices" type="button">还是没猜到，给我选项</button>` : ''}</div>` : '';
+  const actions = state.answered ? '' : state.quizStage === 'guess'
+    ? `<div class="guess-actions"><button class="primary-button choices-button" data-action="choices" type="button">${icon('check')}我猜好了，选一选</button><button class="secondary-button hint-button" data-action="hint" type="button">${icon('bulb')}给我一点提示</button></div>`
+    : state.quizStage === 'hint'
+      ? `<div class="guess-actions"><button class="primary-button choices-button" data-action="choices" type="button">${icon('check')}给我选项，我来选</button></div>`
+      : `<div class="choice-help"><button class="text-button" data-action="hint" type="button">${icon('bulb')}${state.hintRequested ? '再看看提示' : '给我一点提示'}</button></div>`;
+  const focusedPart = state.sourceFocus || (!state.answered && state.quizStage === 'hint' && state.hintStep !== 'done' ? state.hintStep : '');
+  const stageNote = focusedPart === 'head' ? '找找这个头，和哪位朋友最像？' : focusedPart === 'body' ? '再看看身体，和哪位朋友最像？' : '看一看，猜一猜，慢慢来。';
   return `<section class="screen-enter"><div class="topline">${modeTabs('quiz')}${progress()}</div>
     <div class="game-card"><div class="game-layout">
-      <div class="animal-stage"><span class="stage-label">${escapeHTML(q.phase)}</span><span class="stage-spark" aria-hidden="true">✧</span><span class="stage-spark second" aria-hidden="true">✦</span>${art(q.head, q.body, '请观察这位动物朋友的头和身体', 'animal-pop')}<span class="stage-footnote">${q.phase === '认识朋友' ? '记住它的样子，等会儿会用到哦' : '先看看头，再看看身体'}</span></div>
-      <div class="question-panel progressive-question" data-quiz-stage="${state.answered ? 'revealed' : state.quizStage}"><div class="question-head"><div><p class="question-kicker">${state.answered ? '一起看看答案' : state.quizStage === 'guess' ? '先自己猜一猜' : state.quizStage === 'hint' ? '看一看，再想一想' : '听听名字，再选一选'}</p><h1 tabindex="-1">${escapeHTML(q.question)}</h1></div><button type="button" class="icon-button" data-action="question" aria-label="听题目" title="听题目">${icon('sound')}</button></div>
-        ${!state.answered ? `<p class="question-instruction">${state.quizStage === 'choices' ? '可以点小喇叭听名字，再选一个。' : '说出你想到的名字，准备好再揭晓。'}</p>` : ''}
+      ${q.sources ? sourceStageHTML(q, focusedPart) : `<div class="animal-stage ${focusedPart ? `quiz-animal-focus-${focusedPart}` : ''}"><span class="stage-label">${escapeHTML(q.phase)}</span><span class="stage-spark" aria-hidden="true">✧</span><span class="stage-spark second" aria-hidden="true">✦</span>${art(q.head, q.body, '请观察这位动物朋友的头和身体', 'animal-pop')}<span class="stage-footnote">${stageNote}</span></div>`}
+      <div class="question-panel progressive-question" data-quiz-stage="${state.answered ? 'revealed' : state.quizStage}">${quizStepsHTML()}<div class="question-head"><div><p class="question-kicker">${state.answered ? '选对啦，一起听讲解' : state.quizStage === 'guess' ? '先自己猜一猜' : state.quizStage === 'hint' ? '找找线索，再想一想' : '听听名字，再选一选'}</p><h1 tabindex="-1">${escapeHTML(q.question)}</h1></div><button type="button" class="icon-button" data-action="question" aria-label="听题目" title="听题目">${icon('sound')}</button></div>
+        ${!state.answered ? `<p class="question-instruction">${q.sources ? '先听两张来源卡的名字，这轮把完整名字接起来。' : state.quizStage === 'choices' ? '可以点小喇叭听名字，再选一个。' : state.quizStage === 'hint' ? '想直接选名字，也可以跳过找找看。' : '先说出你想到的名字，再去选一选。'}</p>` : ''}
         ${hint}${choices}
         ${!state.answered && state.feedback ? `<div class="feedback" role="status" aria-live="polite">${escapeHTML(state.feedback)}</div>` : ''}
-        ${actions}${answer}
+        ${actions}${hintGame}${answer}
       </div>
     </div></div><p class="under-card">${icon('leaf')}不用着急，换个想法再试试。</p>
   </section>`;
@@ -147,19 +190,50 @@ function mixHTML() {
       </div></div></div><p class="under-card">${icon('bulb')}这些奇妙组合，都是我们的想象哦。</p></section>`;
 }
 function finishHTML() {
-  return `<section class="finish-screen screen-enter"><span class="eyebrow">${icon('sparkle')}名字魔法师，完成啦</span><div class="finish-art">${art('cat', 'owl', '戴着小星星的猫头猫头鹰')}<span class="medal" aria-hidden="true">${icon('star', true)}</span></div><h1 tabindex="-1">小小脑袋，大大想象！</h1><p>米奇，你认识了三位朋友，还发现了好多新名字。<br>带着好奇心，再去拼点不一样的吧。</p><div class="finish-stars" aria-label="收获十颗好奇心小星星">${Array.from({ length: LESSONS.length }, () => icon('star', true)).join('')}</div><div class="finish-actions"><button class="primary-button" type="button" data-action="mix">${icon('puzzle')}去拼我的新朋友</button><button class="secondary-button" type="button" data-action="restart">再猜一遍</button></div><button class="bonus-button" data-action="bonus" type="button">${icon('sparkle')}和大人玩绕口令彩蛋</button></section>`;
+  return `<section class="finish-screen screen-enter"><span class="eyebrow">${icon('sparkle')}名字魔法师，完成啦</span><div class="finish-art">${art('cat', 'owl', '戴着小星星的猫头猫头鹰')}<span class="medal" aria-hidden="true">${icon('star', true)}</span></div><h1 tabindex="-1">小小脑袋，大大想象！</h1><p>米奇，你完成了 ${LESSONS.length} 轮，发现了好多新名字。<br>带着好奇心，再去拼点不一样的吧。</p><div class="finish-stars" aria-label="收获${LESSONS.length}颗好奇心小星星">${Array.from({ length: LESSONS.length }, () => icon('star', true)).join('')}</div><div class="finish-actions"><button class="primary-button" type="button" data-action="mix">${icon('puzzle')}去拼我的新朋友</button><button class="secondary-button" type="button" data-action="restart">再猜一遍</button></div><button class="bonus-button" data-action="bonus" type="button">${icon('sparkle')}和大人玩绕口令彩蛋</button></section>`;
 }
 function bonusHTML() {
   const q = BONUS[state.bonus];
-  return `<section class="screen-enter"><div class="topline"><span class="eyebrow">${icon('sparkle')}亲子绕口令彩蛋</span><span class="progress-text">${state.bonus + 1} / ${BONUS.length}</span></div><div class="game-card"><div class="game-layout"><div class="animal-stage"><span class="stage-label">怎么还是一只猫？</span>${art('cat', 'cat', '一只普通的猫')}<span class="stage-footnote">名字越来越长，猫咪还是猫咪</span></div><div class="question-panel"><p class="question-kicker">分成三段，慢慢念</p><h1 tabindex="-1">${state.bonus ? '名字还能再长一点？' : '普通猫，也有长名字！'}</h1><p class="question-instruction">这次，把来源的名字都保留下来。</p><div class="bonus-answer">${escapeHTML(q.answer)}</div>${partsHTML(q.segments)}<p class="bonus-breakdown">拿<strong>${escapeHTML(q.sources.head.name)}</strong>的头，<br>加上<strong>${escapeHTML(q.sources.body.name)}</strong>的身体。</p><p class="question-instruction">${escapeHTML(q.explanation)}</p><div class="bonus-controls"><button class="primary-button" type="button" data-action="bonus-speak">${icon('sound')}慢慢读给我听</button>${state.bonus < BONUS.length - 1 ? `<button class="secondary-button" type="button" data-action="bonus-next">再长一点</button>` : `<button class="secondary-button" type="button" data-action="mix">自己拼一拼</button>`}</div><button class="text-button" data-action="finish" type="button">收好彩蛋</button></div></div></div></section>`;
+  return `<section class="screen-enter"><div class="topline"><span class="eyebrow">${icon('sparkle')}亲子绕口令彩蛋</span><span class="progress-text">${state.bonus + 1} / ${BONUS.length}</span></div><div class="game-card"><div class="game-layout"><div class="animal-stage"><span class="stage-label">怎么还是一只猫？</span>${art('cat', 'cat', '一只普通的猫')}<span class="stage-footnote">名字越来越长，猫咪还是猫咪</span></div><div class="question-panel"><p class="question-kicker">分成三段，慢慢念</p><h1 tabindex="-1">${state.bonus ? '名字还能再长一点？' : '普通猫，也有长名字！'}</h1><p class="question-instruction">这次，把来源的名字都保留下来。</p><div class="bonus-answer">${escapeHTML(q.answer)}</div>${partsHTML(q.segments)}<p class="bonus-breakdown">拿<strong>${escapeHTML(q.sources.head.name)}</strong>的头，<br>加上<strong>${escapeHTML(q.sources.body.name)}</strong>的身体。</p><p class="question-instruction">${escapeHTML(q.explanation)}</p><div class="bonus-controls"><button class="primary-button" type="button" data-action="bonus-speak">${icon('sound')}分段读给我听</button>${state.bonus < BONUS.length - 1 ? `<button class="secondary-button" type="button" data-action="bonus-next">再长一点</button>` : `<button class="secondary-button" type="button" data-action="mix">自己拼一拼</button>`}</div><button class="text-button" data-action="finish" type="button">收好彩蛋</button></div></div></div></section>`;
+}
+function prepareCurrentSpeech() {
+  // Fetch only the current interaction and its likely next step. Preparation
+  // never speaks or renders a name; a real tap still calls play synchronously.
+  let lines = [];
+  if (state.mode === 'home') {
+    const nextRound = state.completed < LESSONS.length ? state.completed : 0;
+    lines = [SPEECH.welcome, SPEECH.test, SPEECH.cat, SPEECH.owl, LESSONS[nextRound].speech];
+  } else if (state.mode === 'quiz') {
+    const q = LESSONS[state.round];
+    if (state.answered) {
+      lines = [q.explanation, q.answer, LESSONS[state.round + 1]?.speech || SPEECH.finish];
+    } else if (state.quizStage === 'choices') {
+      lines = [...q.choices, q.explanation, QUIZ_SPEECH.retryChoice, q.hint];
+    } else if (state.quizStage === 'hint') {
+      const doneCue = q.sources ? QUIZ_SPEECH.sourceBothFound : QUIZ_SPEECH.bothFound;
+      lines = [q.hint, SPEECH.choices, state.hintStep === 'head' ? QUIZ_SPEECH.lookHead : state.hintStep === 'body' ? QUIZ_SPEECH.lookBody : doneCue];
+      lines.push(...(state.hintStep === 'head' ? [QUIZ_SPEECH.headFound, QUIZ_SPEECH.retryHead, QUIZ_SPEECH.lookBody, doneCue, QUIZ_SPEECH.retryBody] : [doneCue, QUIZ_SPEECH.retryBody]));
+    } else {
+      lines = [q.speech, q.hint, SPEECH.choices, QUIZ_SPEECH.lookHead];
+    }
+    if (q.sources) lines.push(q.sources.head.name, q.sources.body.name, QUIZ_SPEECH.sourceHead, QUIZ_SPEECH.sourceBody);
+  } else if (state.mode === 'mix') {
+    lines = [SPEECH.mix, makeName(state.head, state.body, { literal: state.literal }), explainMix(state.head, state.body, { literal: state.literal })];
+  } else if (state.mode === 'bonus') {
+    lines = [bonusSpeech(BONUS[state.bonus])];
+  } else if (state.mode === 'finish') {
+    lines = [SPEECH.finish, SPEECH.mix, bonusSpeech(BONUS[0])];
+  }
+  void narrator.prepare(lines);
 }
 function render({ focus = false, scroll = false } = {}) {
   app.innerHTML = ({ home: homeHTML, quiz: quizHTML, mix: mixHTML, finish: finishHTML, bonus: bonusHTML }[state.mode] || homeHTML)();
   updateHeader();
+  prepareCurrentSpeech();
   if (focus) $('main h1')?.focus({ preventScroll: true });
   if (scroll) window.scrollTo({ top: 0, behavior: 'instant' });
 }
-function resetRound() { state.answered = false; state.chosen = null; state.feedback = ''; state.quizStage = 'guess'; }
+function resetRound() { state.answered = false; state.chosen = null; state.feedback = ''; state.quizStage = 'guess'; state.hintRequested = false; state.hintStep = 'head'; state.hintAttempt = null; state.hintFeedback = ''; state.sourceFocus = ''; }
 function start(restart = false) {
   stopSpeech();
   if (restart || state.completed === LESSONS.length) { state.completed = 0; state.round = 0; saveProgress(); }
@@ -175,9 +249,10 @@ function celebrate() {
   host.innerHTML = Array.from({ length: 18 }, (_, i) => `<i class="confetti" style="--x:${Math.round((Math.random() - .5) * 520)}px;--y:${Math.round(70 + Math.random() * 270)}px;--rotation:${Math.round(Math.random() * 500 - 250)}deg;--color:${['#f1c44e','#7cbd9b','#e69a85','#8fbbce'][i % 4]}"></i>`).join('');
   setTimeout(() => { host.innerHTML = ''; }, 1150);
 }
-function reveal(chosen = null) {
-  if (state.mode !== 'quiz' || state.answered) return;
+function completeAnswer(chosen) {
+  if (state.mode !== 'quiz' || state.answered || state.quizStage !== 'choices') return;
   const q = LESSONS[state.round];
+  if (!Number.isInteger(chosen) || q.choices[chosen] !== q.answer) return;
   state.answered = true;
   state.chosen = chosen;
   state.completed = Math.max(state.completed, state.round + 1);
@@ -189,6 +264,7 @@ function reveal(chosen = null) {
 }
 function openHelp() {
   stopSpeech();
+  void narrator.prepare([SPEECH.test]);
   lastFocusedElement = document.activeElement;
   const dialog = $('#help-dialog');
   updateVoiceInfo();
@@ -231,26 +307,55 @@ app.addEventListener('click', event => {
   }
   if (action === 'mix') { stopSpeech(); state.mode = 'mix'; render({ focus: true, scroll: true }); say(SPEECH.mix); return; }
   if (action === 'question') { say(LESSONS[state.round].speech, { force: true }); return; }
+  if (action === 'source-part') {
+    const part = button.dataset.sourcePart;
+    if (state.mode !== 'quiz' || !LESSONS[state.round].sources || !['head', 'body'].includes(part)) return;
+    state.sourceFocus = part;
+    render();
+    $(`[data-action="source-part"][data-source-part="${part}"]`)?.focus({ preventScroll: true });
+    say(part === 'head' ? QUIZ_SPEECH.sourceHead : QUIZ_SPEECH.sourceBody, { force: true });
+    return;
+  }
   if (action === 'hint') {
-    if (state.mode !== 'quiz' || state.answered || state.quizStage !== 'guess') return;
-    state.quizStage = 'hint'; state.feedback = ''; render();
+    if (state.mode !== 'quiz' || state.answered || state.quizStage === 'hint') return;
+    state.quizStage = 'hint'; state.hintRequested = true; state.feedback = ''; state.sourceFocus = ''; render();
     $('.observation-hint p')?.focus({ preventScroll: true });
     say(LESSONS[state.round].hint, { force: true }); return;
   }
+  if (action === 'hint-part') {
+    if (state.mode !== 'quiz' || state.answered || state.quizStage !== 'hint' || state.hintStep === 'done') return;
+    const { partKind, animal } = button.dataset;
+    if (partKind !== state.hintStep || !['head', 'body'].includes(partKind) || !ids.includes(animal)) return;
+    state.sourceFocus = '';
+    const correct = animal === LESSONS[state.round][partKind];
+    if (correct) {
+      state.hintAttempt = null;
+      state.hintStep = partKind === 'head' ? 'body' : 'done';
+      state.hintFeedback = partKind === 'head' ? QUIZ_SPEECH.headFound : LESSONS[state.round].sources ? QUIZ_SPEECH.sourceBothFound : QUIZ_SPEECH.bothFound;
+    } else {
+      state.hintAttempt = animal;
+      state.hintFeedback = partKind === 'head' ? QUIZ_SPEECH.retryHead : QUIZ_SPEECH.retryBody;
+    }
+    render();
+    if (correct) $(state.hintStep === 'done' ? '.choices-button' : '.part-hint-heading h2')?.focus({ preventScroll: true });
+    else $(`[data-action="hint-part"][data-animal="${animal}"]`)?.focus({ preventScroll: true });
+    say(state.hintFeedback);
+    return;
+  }
   if (action === 'choices') {
-    if (state.mode !== 'quiz' || state.answered || state.quizStage !== 'hint') return;
+    if (state.mode !== 'quiz' || state.answered || state.quizStage === 'choices') return;
     state.quizStage = 'choices'; state.feedback = ''; state.chosen = null; render();
     $('[data-action="answer"]')?.focus({ preventScroll: true });
     say(SPEECH.choices); return;
   }
-  if (action === 'reveal') { reveal(); return; }
   if (action === 'answer') {
     if (state.answered || state.mode !== 'quiz' || state.quizStage !== 'choices') return;
     const index = Number(button.dataset.choice);
-    if (LESSONS[state.round].choices[index] === LESSONS[state.round].answer) reveal(index);
+    if (!Number.isInteger(index) || index < 0 || index >= LESSONS[state.round].choices.length) return;
+    if (LESSONS[state.round].choices[index] === LESSONS[state.round].answer) completeAnswer(index);
     else {
       state.chosen = index;
-      state.feedback = SPEECH.retry;
+      state.feedback = QUIZ_SPEECH.retryChoice;
       render();
       $(`[data-choice="${index}"]`)?.focus({ preventScroll: true });
       say(state.feedback);
