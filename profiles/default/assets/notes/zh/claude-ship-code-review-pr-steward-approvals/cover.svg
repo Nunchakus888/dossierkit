@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <title>Claude Ship：PR 审查、修复与审批形成可验证的交付闭环</title>
+  <rect width="1200" height="630" fill="#F1F0EB"/>
+  <rect width="1200" height="14" fill="#263E59"/>
+  <circle cx="1130" cy="70" r="250" fill="#DEE5EB"/>
+  <circle cx="1130" cy="600" r="235" fill="#E4D8C8"/>
+  <text x="70" y="100" fill="#263E59" font-family="Noto Sans, sans-serif" font-size="19" font-weight="700" letter-spacing="4">AGENT SYSTEMS · 02</text>
+  <text x="66" y="224" fill="#263E59" font-family="Noto Sans, sans-serif" font-size="82" font-weight="700">Claude Ship</text>
+  <text x="70" y="309" fill="#263E59" font-family="Noto Sans CJK SC, sans-serif" font-size="45" font-weight="700">让 PR 持续走向可合并</text>
+  <rect x="70" y="352" width="85" height="6" rx="3" fill="#B77942"/>
+  <text x="70" y="415" fill="#596A77" font-family="Noto Sans CJK SC, sans-serif" font-size="24">审查证据 · 修复循环 · 仓库策略</text>
+  <text x="70" y="546" fill="#697580" font-family="Noto Sans CJK SC, sans-serif" font-size="18">从代码生成到 PR 交付</text>
+  <path d="M820 235 V310 M905 378 V446 M1025 339 H1092 V189 H1050" fill="none" stroke="#8C9EAE" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M810 296 L820 310 L830 296 M895 432 L905 446 L915 432 M1064 179 L1050 189 L1064 199" fill="none" stroke="#8C9EAE" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="750" y="143" width="300" height="92" rx="18" fill="#263E59"/>
+  <circle cx="790" cy="183" r="14" fill="none" stroke="#D6E2EA" stroke-width="3"/>
+  <path d="M801 195 L811 205" stroke="#D6E2EA" stroke-width="3" stroke-linecap="round"/>
+  <text x="831" y="184" fill="#F6F7F8" font-family="Noto Sans, sans-serif" font-size="25" font-weight="700">REVIEW</text>
+  <text x="831" y="212" fill="#D6E2EA" font-family="Noto Sans CJK SC, sans-serif" font-size="17">发现与核验问题</text>
+  <rect x="750" y="310" width="275" height="77" rx="17" fill="#FFFFFF" stroke="#BCC9D4" stroke-width="2"/>
+  <path d="M784 333 L773 348 L784 363 M806 333 L817 348 L806 363" fill="none" stroke="#263E59" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="843" y="359" fill="#263E59" font-family="Noto Sans, sans-serif" font-size="27" font-weight="700">FIX</text>
+  <rect x="750" y="446" width="300" height="77" rx="17" fill="#B77942"/>
+  <path d="M777 482 L787 493 L807 469" fill="none" stroke="#FFF8ED" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="834" y="494" fill="#FFF8ED" font-family="Noto Sans, sans-serif" font-size="25" font-weight="700">APPROVALS</text>
+</svg>

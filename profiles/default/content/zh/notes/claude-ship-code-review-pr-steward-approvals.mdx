@@ -1,0 +1,174 @@
+---
+locale: zh
+translationStatus: reviewed
+lastReviewedAt: '2026-11-28'
+title: Claude Ship：把 PR 审查、修复与审批接成闭环
+summary: Claude Ship 将 PR 的审查、修复与审批交给分工明确的 Agent。本文解释本地命令与组织服务、审批席位与提交版本、分类器失败回退，以及修复循环如何影响成本和交付质量。
+featured: false
+date: '2026-11-28'
+updatedAt: '2026-11-28T03:49:24.162Z'
+kind: engineering
+topics:
+- Claude Ship
+- Code Review
+- PR Steward
+- Approvals
+- 交付验证
+tags:
+- Claude Ship
+- Code Review
+- PR Steward
+- Approvals
+- 交付验证
+contentHash: sha256:409393725887538e101385681e68979ee265f88ef45a79af742bc365f7dcc924
+---
+
+Agent 写完代码以后，一项修改还要经历审查意见、失败的检查、合并冲突和审批等待。Claude Ship 将这几类后续工作交给彼此分工的 Agent，让团队持续追踪一个 PR 距离可合并状态还差什么。
+
+**Claude Ship 的核心是 Code Review 找问题，PR Steward 提交修复，Claude Approvals 按仓库策略判断审批条件。最终合并由 GitHub 的分支规则约束。** 理解它的关键，在于看清修复如何触发下一轮验证、审批针对哪个提交，以及人和系统各自提供什么证据。[产品公告][launch] · [产品文档][overview]
+
+Anthropic 于 **2026 年 11 月 23 日**发布 Claude Ship。按 **11 月 28 日**读取到的官方文档，Code Review 已正式可用，PR Steward 与 Claude Approvals 处于公开测试，仓库级服务面向 Team 和 Enterprise。本文讨论的交付范围是 PR 的审查、修复与审批；生产部署、分阶段发布和回滚仍需接入团队自己的交付系统。[公告][launch] · [产品文档][overview]
+
+## 一个 PR，怎样在修复和验证之间推进
+
+下图表达各组件之间的证据关系，并不规定它们必须按固定顺序串行运行。CI 直接进入 GitHub 的合并条件，因为 Approvals 的策略条件本身不能读取 CI 结果。[Approvals 概览][approvals]
+
+```mermaid
+flowchart TB
+    A["PR 当前提交"] --> B["Code Review"]
+    A --> C["CI 检查"]
+    B -->|待修问题| D["PR Steward"]
+    C -->|检查失败| D
+    D -->|推送新提交| A
+    B -->|审查结果| E["Claude Approvals"]
+    F["仓库策略与人工审批"] --> E
+    E -->|审批状态| G["GitHub 分支规则"]
+    C -->|必需检查| G
+    G -->|条件满足| H["合并"]
+```
+
+**Code Review 提供缺陷证据。** 多个 Agent 阅读差异与周边代码，之后验证候选发现、去重并分级，最后在 PR 中发布行内意见、摘要和检查记录。审查服务侧重代码正确性；没有发现问题，仍需结合测试、构建和业务验证判断修改是否成立。它的验证过程对照代码，不构建或运行仓库程序。Code Review 自身不会批准 PR；检查记录也不会因为发现缺陷就以 failure 结束。团队若要据此阻断合并，需要明确的审批政策或其他判定逻辑。[Code Review][review] · [检查输出][review-output]
+
+**PR Steward 把反馈变成新的提交。** 它在云端会话中处理失败检查、冲突以及审查意见；默认托管路径使用 Claude GitHub App 身份推送修复。对于它能通过修改解决的问题，例如未关闭的缺陷，会继续工作；对于仍缺少人的批准，会留给审批流程处理。新提交又需要相应的审查与验证。[PR Steward][steward]
+
+**Claude Approvals 计算当前还缺少谁的批准。** 它读取仓库策略，确定哪些规则适用，统计符合条件的审批，并生成检查与解释。只有 GitHub 将这个检查设为必需条件，它才能阻断合并。若仓库已经开启自动合并或合并队列，修复后条件齐备就可能触发合并。[Approvals][approvals] · [GitHub 规则][github-rules]
+
+这解释了闭环中最重要的一处关系：Steward 的输出是一份新的代码版本。它需要重新进入验证，而不能直接沿用“上一份代码已通过”的结论。
+
+## `/ship` 与仓库级服务，运行位置和身份不同
+
+发布公告同时提供了个人命令和组织服务两条入口，名称相近，生命周期却不同。[公告][launch]
+
+| 入口 | 在哪里工作 | 使用什么身份与额度 | 适合的工作方式 |
+|---|---|---|---|
+| `/ship` | 本地 Claude Code CLI 会话 | 当前用户的 GitHub、git 身份；计入会话用量 | 为自己的修改建 PR、做本地审查，再持续处理反馈 |
+| `/steward` | 本地 Claude Code CLI 会话 | 与上项相同 | 已有自己的 PR，直接开始跟踪与修复 |
+| 仓库级 PR Steward | 组织配置的托管或自托管环境 | 托管路径使用 Claude GitHub App；自托管可使用 runner 的 git 身份；组织计费 | 根据仓库设置，自动接手符合条件的 PR |
+| Claude Approvals | 与 GitHub PR 关联的检查 | 按组织策略运行；模型分类与审查另计用量 | 统一表达审批资格与可合并条件 |
+
+本地 `/ship` 按条件完成提交、推送与建 PR，再执行 `/code-review`，随后启动持续跟踪的 watch；`/steward` 直接启动 watch。当前命令文档要求 Claude Code v2.1.330 或更新版本，并列出了 v2.1.331 的行为修正。本地 watch 需要保持会话、电脑和对应检出目录可用；关闭它不能获得仓库级云端服务的持续运行能力。[命令文档][ship-command] · [Steward 对比][steward]
+
+运行命令前也要明确提交范围。`/ship` 在适用情形下会提交、推送并创建 PR，公开仓库、已有 PR、fork 等情形有不同规则。尤其公开仓库中的未提交修改不会由它自动提交。适合先把要提交的工作整理成明确分支，再按当前文档执行。[命令文档][ship-command]
+
+仓库级 Steward 的启动范围由管理员配置。默认自动模式会跳过草稿、fork、机器人创建的 PR，以及作者没有写权限的 PR；也可以改为手动触发。写下“所有 PR 都自动修好”会掩盖这些入口条件。[PR Steward][steward]
+
+## 审批策略真正决定了什么
+
+Claude Approvals 的根策略文件是 **`.claude/approvals.yml`**。它从默认分支读取规则；一个 PR 修改了策略文件，并不能用自己提出的新规则来审批自己。新策略合入后，才在后续评估中生效。多条适用规则需要共同满足，裁决采用其中最严格的要求。[策略参考][policy]
+
+策略可以按路径、PR 的确定性事实和模型分类结果表达条件。路径适合“鉴权目录必须有人看”，事实适合“这次修改涉及多少文件”，分类器适合“这项变化是否改变用户可见行为”。明确的路径规则可以直接执行，语义分类则需要面对模型判断的误差。[分类器][classifiers]
+
+下面是一套为说明设计方法而构造的要求，表中表达的是政策意图，不是可直接复制的配置文件。
+
+| 变更类型 | 可采用的审批要求 | 为什么这样区分 |
+|---|---|---|
+| 测试夹具或普通文案 | 自动审查通过后，允许较少人工参与 | 影响范围容易限定，错误通常容易恢复 |
+| 普通产品行为 | 至少一位非作者的人确认 | 需要有人核对需求与行为是否一致 |
+| 鉴权、计费、CI 与发布规则 | 指定责任人或更多独立人工审批，保留固定路径要求 | 同一错误可能改变访问权限、资金逻辑或后续验证方式 |
+| 审批策略、分类器与审查指令 | 单独设置保护规则 | 它们会影响后续 PR 用什么标准通过 |
+
+规则中的 **`seats` 不等同于 GitHub 页面上的批准次数**。符合资格的作者可以占据一个席位，所以 `seats: 1` 可能由作者自己满足。若目标是“另一个人必须看过”，需要明确排除 `pr/authors`；采用用户账户运行的机器人也可能被识别为人，需要按账户排除。[GitHub 规则][github-rules]
+
+对子目录政策也要检查继承。最近的适用政策文件可以改变该目录的规则；需要贯穿下层目录的根规则，应使用 `nested: inherit`。对没有任何规则覆盖的文件，不能假设系统会自动采取最严格要求。[策略参考][policy]
+
+## 分类器没回答，审批应落到哪里
+
+模型分类器可以判断风险、提出审查发现，或把结果交给政策条件使用。定义位于默认分支的 `.claude/classifiers/<name>/`，政策以 `repo/<name>` 引用。它会读取 PR 作者可控制的标题、描述或差异等内容，因此分类结果需要与固定规则共同使用。[分类器][classifiers]
+
+可靠的规则写法通常把严格要求放在基础 `verdict` 中，仅在获得明确结果时通过 `override` 放宽。例如，基础要求两人，分类明确为低风险时才允许较少席位。分类器返回 `error` 或 `incomplete` 时，依赖该答案的 override 会保留基础裁决；如果把这种依赖直接写在规则自己的 `if` 中，无结果通常会使 Approvals 检查失败。[分类器][classifiers]
+
+可以用一个故障推演理解这个区别：分类器正在运行，但预算用完了。系统此时只知道“没有得到答案”。基础规则如果仍要求足够的人参与，PR 就有一条明确的后续路径；把缺少答案解释成低风险，则会失去这道控制。
+
+更细的语义判断也不应覆盖所有决定。比如文件确实修改了登录验证逻辑，固定的鉴权路径规则就有充分理由要求人参与，无需先让模型证明它是否危险。分类器可用来增加上下文，团队的强制要求应有可检查的表达。[GitHub 规则][github-rules]
+
+## 一次修复，为什么会让旧审批失效
+
+假设 PR 最初只改了测试夹具，人工已确认。随后 Steward 为了修复失败测试，改动了生产代码。即使 PR 编号没变，被批准的内容也已经变化。
+
+Approvals 默认根据新推送改变了什么来处理旧批准：差异文本不变时，未被 GitHub 撤销的批准可能继续计入；差异变化时，旧批准通常停止计入。策略中的 `reuse` 可以放宽某些条件，所以团队需要读清它保留了哪些席位和分类结果。[策略参考][policy]
+
+这给出一个具体的验收方法：准备一个低风险 PR，使其通过检查；再推送修改敏感路径的新提交，观察需要的人数、审批状态和 Code Review 是否相应更新。验收对象应包括当前提交 SHA、适用规则、旧批准处理结果和新的检查记录。该方法是工程验证建议，本文没有声称已经运行这项产品测试。
+
+Steward 支持托管与自托管执行环境，具体权限应按实际运行路径判断。[环境设置][steward-setup] 在 Anthropic 托管环境中，其服务会拒绝 Steward 经该服务以 App 身份发出的批准请求、修改保护规则等请求；合并、自动合并和强制推送的最终约束仍依赖 GitHub 分支规则。文档明确要求把 Claude GitHub App 排除在规则绕过名单之外。把“设计上不负责合并”写成绝对权限隔离，会高估保护效果。[Steward 权限边界][steward-security]
+
+## 观察模式可以先看决策，仍会产生费用
+
+政策省略 `mode` 时默认执行规则；在 `mode: observe` 下，政策展示如果执行会得到什么决定，适合核对误判和审批需求。但它仍可能启动计费的分类器与 Code Review。政策开始执行后，还需要在 GitHub 中将 Claude Approvals 设为必需检查，并保留 CI 自己的必需检查。[产品文档][overview] · [Approvals][approvals]
+
+观察模式也会影响已有自动审查：当默认分支出现 Approvals 政策后，自动 Code Review 是否运行会与匹配规则中是否引用 `claude/code_review` 相关。若只是想观察新的审批政策，同时保留原来的自动审查，可以按文档使用 `advisory`。这使“观察”成为需要核对行为的配置变更。[产品文档][overview]
+
+从试运行到执行，可以先问三个可验证的问题：原本应该接受的 PR 是否需要了错误的人；敏感修改是否仍被固定规则覆盖；分类器失败或新提交到达后，系统是否保留了足够的审批要求。这些答案比只看绿色检查数量更能说明政策是否合适。
+
+## 成本取决于每个 PR 会转多少轮
+
+仓库级 Claude Ship 使用组织的用量 credits，按 Token 计费，与套餐包含的日常用量分开。本地 `/ship` 和 `/steward` 则计入当前 Claude Code 会话。Approvals 没有统一的基础处理费，但它启动的模型分类与 Code Review 会产生费用。[公告][launch] · [产品文档][overview]
+
+一个适合估算的模型是：
+
+**月成本 ≈ 各 PR 的审查成本之和＋修复会话成本之和＋分类器运行成本之和。**
+
+这三个部分都与重复轮次有关。PR 数量与规模、审查深度、每次推送是否重审、Steward 要修复多少次，以及分类器是否在重试和观察模式下运行，都会改变账单。比如同样 100 个 PR，平均每个经历 2 轮或 5 轮审查，分别意味着约 200 次或 500 次审查机会；实际费用还取决于每轮读取的内容与模型用量。这个算例不代表产品均价。[审查成本][review-costs] · [分类器计费][classifiers]
+
+预算也分层：PR Steward 默认没有自己的支出上限，需由管理员设置；自定义分类器另有单次时间与估算费用限制。限额不应混成一个“总开关”。当前文档还明确指出，关闭 Usage 页面的 usage credits 开关，不会停止已经开启的 Ship Agent 继续运行和记账；需要按产品说明关闭相关组件。[产品文档][overview] · [Steward 设置][steward-setup]
+
+这一机制下，减少无效轮次很有价值。若审查 Agent 不断提出低价值修改，修复 Agent 每次都照做，就会反复增加提交、审查和等待。团队应记录问题是否真实成立、修复是否消除了问题，以及下一轮是否又在重复追问同一件事。
+
+## 怎样评估交付速度是否真的改善
+
+Anthropic 的内部经验提供了方向，但不能直接当作产品效果保证。其 **2026 年 10 月 15 日**文章报告，Claude Code 仓库在 6 月至 9 月间合并 PR 数量超过翻倍，需要回退的 PR 占比相对下降超过 40%。这是同一团队演进过程的观察，发生在 Claude Ship 11 月产品发布前，也同时包含测试、风险分层、合并队列、发布开关和回滚等做法。无法把改善全部归因于一个 Agent。[内部工程经验][internal]
+
+同一文章也记录过审查与修复反复循环的案例，说明“自动持续工作”需要收敛条件。评估时可以按以下几组指标同时观察；这是从上述机制推导的评估方案。[内部工程经验][internal]
+
+| 目标 | 应记录的指标 | 避免误读的条件 |
+|---|---|---|
+| 缩短等待 | 从开 PR 到可合并的中位数与高分位时间 | 按修改规模和风险分层比较 |
+| 节省人的时间 | 每 PR 人工投入、等待审批时间 | 同时纳入误报处理与事后排错 |
+| 控制修复循环 | 到通过为止的轮次、重复发现比例 | 区分新增缺陷和旧问题再次出现 |
+| 保持交付质量 | 回退占比、事故率、缺陷严重度 | 固定统计分母与观察窗口 |
+| 控制自动化成本 | 每个合并 PR 的总费用与失败运行费用 | 将观察模式、重试和闲置监控一并计入 |
+
+采用时可以先选一类边界清楚的 PR，明确哪些检查提供证据、哪些规则要求人参与、谁对合并后的结果负责。只有修复能收敛、审批覆盖正确内容、失败后仍有清楚的处理路径，代码生成速度的提高才会转化为稳定的交付能力。
+
+## 参考资料
+
+- [Introducing Claude Ship][launch]，2026-11-23 发布公告。
+- [Claude Ship 总览][overview]、[Code Review][review]、[PR Steward][steward]。
+- [本地 `/ship` 与 `/steward`][ship-command]、[PR Steward 权限边界][steward-security]。
+- [Claude Approvals][approvals]、[政策参考][policy]、[GitHub 规则关系][github-rules]、[分类器][classifiers]。
+- [Code Review 成本][review-costs]与[PR Steward 设置][steward-setup]。
+- [How the Claude Code team does code review][internal]，2026-10-15 内部实践报告。
+
+[launch]: https://claude.com/resources/articles/introducing-claude-ship
+[overview]: https://code.claude.com/docs/en/claude-ship
+[review]: https://code.claude.com/docs/en/code-review
+[review-output]: https://code.claude.com/docs/en/code-review-pull-requests
+[steward]: https://code.claude.com/docs/en/pr-steward
+[ship-command]: https://code.claude.com/docs/en/ship-command
+[approvals]: https://code.claude.com/docs/en/approvals
+[policy]: https://code.claude.com/docs/en/approvals-policy
+[github-rules]: https://code.claude.com/docs/en/approvals-github-rules
+[classifiers]: https://code.claude.com/docs/en/approvals-classifiers
+[steward-security]: https://code.claude.com/docs/en/pr-steward-security
+[review-costs]: https://code.claude.com/docs/en/code-review-costs
+[steward-setup]: https://code.claude.com/docs/en/pr-steward-setup
+[internal]: https://claude.dev/blog/solving-code-review-at-anthropic/
