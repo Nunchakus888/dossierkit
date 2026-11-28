@@ -5,6 +5,7 @@ import { VOICE_MANIFEST } from './voice-manifest.js?v=4';
 import { createNarrator } from './audio-player.js?v=5';
 import { ENGLISH_WORDS, englishSpeechLines } from './english-data.js?v=5';
 import { ENGLISH_VOICE_MANIFEST } from './english-voice-manifest.js?v=5';
+import { MAX_NESTING, MAX_NAME_LENGTH, compose, compositionIssue, randomComposition, nestedChoices, starterSources } from './nested-mix.js?v=6';
 
 const $ = (selector) => document.querySelector(selector);
 const app = $('#app');
@@ -42,6 +43,7 @@ function readProgress() {
 const saved = readProgress();
 const state = { mode: 'home', round: 0, completed: saved.completed, sound: saved.sound, answered: false, chosen: null, feedback: '', quizStage: 'guess', hintRequested: false, hintStep: 'head', hintAttempt: null, hintFeedback: '', sourceFocus: '', head: 'cat', body: 'owl', bonus: 0, literal: false };
 Object.assign(state, { englishUnlocked: saved.englishUnlocked, englishIndex: 0, englishQuizIndex: 0, englishOrder: [], englishOptions: [], englishHeard: false, englishCorrect: false, englishSelected: null, englishFeedback: '' });
+Object.assign(state, { mixStyle: 'basic', nestTree: null, nestStage: 'guess', nestChoices: [], nestChosen: null, nestFeedback: '', nestFocus: '', nestPicker: null, nestHistory: [], nestUndo: [] });
 let toastTimer;
 let lastFocusedElement;
 let englishListenRequest = null;
@@ -199,16 +201,170 @@ function partSelector(part, title) {
   return `<div class="part-selector ${part === 'body' ? 'body-selector' : ''}"><p class="part-title"><span class="part-dot" aria-hidden="true"></span>${title}</p><div class="part-choices" role="group" aria-label="${title}">${ids.map(id => `<button type="button" class="part-choice" data-action="part" data-part="${part}" data-animal="${id}" aria-pressed="${state[part] === id}" aria-label="${ANIMALS[id].name}的${part === 'head' ? '头' : '身体'}">${art(id, id, '', '', part === 'head')}<span>${ANIMALS[id].name}</span></button>`).join('')}</div></div>`;
 }
 function mixHTML() {
+  if (state.mixStyle === 'nested') return nestedMixHTML();
   const name = makeName(state.head, state.body, { literal: state.literal });
   const explanation = explainMix(state.head, state.body, { literal: state.literal });
   return `<section class="screen-enter"><div class="topline">${modeTabs('mix')}<span class="progress-text">想怎么拼，就怎么拼</span></div>
-    <div class="game-card"><div class="game-layout"><div class="animal-stage mixer-stage"><span class="stage-label">我的想象动物</span><span class="stage-spark" aria-hidden="true">✧</span>${art(state.head, state.body, `${ANIMALS[state.head].name}的头，${ANIMALS[state.body].name}的身体`, 'animal-pop')}<div class="body-indicator"><span>${ANIMALS[state.head].name}的头</span><span>${ANIMALS[state.body].name}的身体</span></div></div>
+    ${mixStyleHTML()}<div class="game-card"><div class="game-layout"><div class="animal-stage mixer-stage"><span class="stage-label">我的想象动物</span><span class="stage-spark" aria-hidden="true">✧</span>${art(state.head, state.body, `${ANIMALS[state.head].name}的头，${ANIMALS[state.body].name}的身体`, 'animal-pop')}<div class="body-indicator"><span>${ANIMALS[state.head].name}的头</span><span>${ANIMALS[state.body].name}的身体</span></div></div>
       <div class="mixer-panel"><h1 tabindex="-1">换一换，变出新朋友</h1><p class="mixer-intro">点一下换头，点一下换身体。</p>${partSelector('head', '选一个头')}${partSelector('body', '选一个身体')}
         <div class="mix-result" aria-live="polite"><div><small>它的名字叫</small><p class="mix-name">${escapeHTML(name)}</p></div><button class="icon-button" type="button" data-action="mix-speak" aria-label="听名字和拼搭说明" title="听一听">${icon('sound')}</button></div>
         <p class="mix-formula">${ANIMALS[state.head].name}的头 ＋ ${ANIMALS[state.body].name}的身体</p>
         ${state.head === state.body ? `<button class="text-button" type="button" data-action="literal">${icon('sparkle')}${state.literal ? '叫它熟悉的名字' : '试试把名字念长一点'}</button>` : ''}
         <p class="mix-explain">${escapeHTML(explanation)}</p><button class="secondary-button mix-random" type="button" data-action="random">${icon('shuffle')}给我一个惊喜组合</button>
       </div></div></div><p class="under-card">${icon('bulb')}这些奇妙组合，都是我们的想象哦。</p></section>`;
+}
+function mixStyleHTML() {
+  return `<div class="mix-style-tabs" role="group" aria-label="选择拼法"><button type="button" data-action="mix-style" data-style="basic" aria-pressed="${state.mixStyle === 'basic'}">${icon('puzzle')}自由换头</button><button type="button" data-action="mix-style" data-style="nested" aria-pressed="${state.mixStyle === 'nested'}">${icon('sparkle')}名字套娃<span>最多 5 层</span></button></div>`;
+}
+function hasRecordedName(name) { return Object.prototype.hasOwnProperty.call(VOICE_MANIFEST.clips, name); }
+function nestedSpeaker(name, label = '听名字') {
+  return hasRecordedName(name) ? `<button class="source-name-speaker" type="button" data-action="nest-speak" data-text="${escapeHTML(name)}" aria-label="${escapeHTML(label)}：${escapeHTML(name)}">${icon('sound')}${label}</button>` : '';
+}
+function nestingLabel(node) { return node.depth ? `${node.depth} 层素材` : '原来的动物'; }
+function nestingLimitText(issue) {
+  return issue === 'depth' ? '已经 5 层啦，换一组继续玩！' : '这个名字太绕啦，换个短一点的来源。';
+}
+function nestedPool() {
+  const pool = [...starterSources()];
+  const seen = new Set(pool.map(node => node.key));
+  for (const node of [state.nestTree, ...state.nestHistory].filter(Boolean)) {
+    if (!seen.has(node.key)) { pool.push(node); seen.add(node.key); }
+  }
+  return pool;
+}
+function setNestedTree(tree, { remember = true } = {}) {
+  stopSpeech();
+  if (remember && state.nestTree && state.nestTree.key !== tree.key) {
+    state.nestUndo = [...state.nestUndo, state.nestTree].slice(-10);
+    state.nestHistory = [state.nestTree, ...state.nestHistory.filter(node => node.key !== state.nestTree.key)].slice(0, 6);
+  }
+  state.nestTree = tree;
+  state.nestStage = 'guess'; state.nestChoices = nestedChoices(tree);
+  state.nestChosen = null; state.nestFeedback = ''; state.nestFocus = ''; state.nestPicker = null;
+}
+function nestedOriginHTML(node) {
+  if (node.kind !== 'mix') return '';
+  return `<details class="nested-origin"><summary>展开这一层的来源</summary><div class="nested-origin-parts">${['head', 'body'].map(part => {
+    const source = node[`${part}Source`];
+    return `<div class="nested-origin-part origin-${part}"><span class="nested-origin-label">${part === 'head' ? '取头' : '取身体'} · ${nestingLabel(source)}</span><strong>${escapeHTML(source.name)}</strong><div class="nested-origin-picture">${art(source.head, source.body, `${source.name}，${ANIMALS[source.head].name}的头和${ANIMALS[source.body].name}的身体`)}</div>${nestedSpeaker(source.name)}${nestedOriginHTML(source)}</div>`;
+  }).join('')}</div></details>`;
+}
+function nestedSourceHTML(part) {
+  const source = state.nestTree[`${part}Source`];
+  const label = part === 'head' ? '头' : '身体';
+  return `<div class="source-card nested-source-card source-for-${part}"><button class="source-card-select" type="button" data-action="nest-focus" data-part="${part}" aria-pressed="${state.nestFocus === part}" aria-label="点亮从这张图取来的${label}"><span class="source-card-tag">从这张取${label}</span>${art(source.head, source.body, `${source.name}，只取${label}`, 'source-animal')}<span class="source-card-name">${escapeHTML(source.name)}</span><span class="nested-source-depth">${nestingLabel(source)}</span><span class="source-card-action">${icon('eye')}点亮${label}</span></button>${nestedSpeaker(source.name, '听来源名字')}<button class="nested-change-source" type="button" data-action="nest-picker" data-part="${part}">换一个来源</button>${nestedOriginHTML(source)}</div>`;
+}
+function nestedPickerHTML() {
+  const part = state.nestPicker;
+  if (!part) return '';
+  const tree = state.nestTree;
+  const candidates = nestedPool();
+  const cards = nodes => nodes.map(node => {
+    const issue = compositionIssue(part === 'head' ? node : tree.headSource, part === 'body' ? node : tree.bodySource);
+    const selected = node.key === tree[`${part}Source`].key;
+    const hiddenAnswer = node.key === tree.key && state.nestStage !== 'revealed';
+    const displayName = hiddenAnswer ? '还在猜名字的朋友' : node.name;
+    return `<button class="nested-pick-card" type="button" data-action="nest-pick" data-key="${escapeHTML(node.key)}" aria-pressed="${selected}"${issue ? ' disabled' : ''}><span class="nested-pick-label">${node.key === tree.key ? '刚拼的这个' : node.round ? `第 ${node.round} 张` : '我的作品'}</span>${art(node.head, node.body, `${displayName}，${ANIMALS[node.head].name}的头和${ANIMALS[node.body].name}的身体`)}<strong>${escapeHTML(displayName)}</strong><small>${nestingLabel(node)}</small>${issue ? `<span class="nested-pick-limit">${issue === 'depth' ? '会超过 5 层' : '名字会太长'}</span>` : selected ? '<span class="nested-pick-selected">正在用</span>' : ''}</button>`;
+  }).join('');
+  return `<section class="nested-picker" aria-label="选择${part === 'head' ? '头' : '身体'}的来源"><div class="nested-picker-heading"><div><h2 tabindex="-1">选一张，取它的${part === 'head' ? '头' : '身体'}</h2><p>另一张来源卡保持原样。</p></div><button class="icon-button" type="button" data-action="nest-picker-close" aria-label="收起来源选择">${icon('close')}</button></div><div class="nested-picker-grid">${cards(candidates.slice(0, 9))}</div>${candidates.length > 9 ? `<h3>刚才拼过的，也能用</h3><div class="nested-picker-grid nested-recent-grid">${cards(candidates.slice(9))}</div>` : ''}<p class="nested-picker-note">灰色卡片会超过 5 层，或让名字超过 ${MAX_NAME_LENGTH} 个字。</p></section>`;
+}
+function nestedChallengeHTML() {
+  const tree = state.nestTree;
+  const stage = state.nestStage;
+  const revealed = stage === 'revealed';
+  const choices = stage === 'choices' ? `<div class="choices nested-choices" aria-label="选择一个完整名字">${state.nestChoices.map((choice, index) => `<div class="choice-row ${state.nestChosen === index ? 'is-try' : ''} ${hasRecordedName(choice) ? '' : 'without-speaker'}"><button class="choice-button" type="button" data-action="nest-answer" data-choice="${index}"><span class="choice-index" aria-hidden="true">${String.fromCharCode(65 + index)}</span><span>${escapeHTML(choice)}</span></button>${hasRecordedName(choice) ? `<button class="choice-speaker" type="button" data-action="nest-speak" data-text="${escapeHTML(choice)}" aria-label="听选项${String.fromCharCode(65 + index)}：${escapeHTML(choice)}">${icon('sound')}</button>` : ''}</div>`).join('')}</div>` : '';
+  const hint = stage === 'hint' ? `<aside class="observation-hint nested-hint"><div class="hint-heading"><span>${icon('bulb')}把两个完整名字接起来</span></div><p tabindex="-1">先读绿色来源，再接一个“头”，最后读金色来源。</p><p>点来源卡，看看哪一部分被拿过来。来源本身的名字也要全部保留哦。</p></aside>` : '';
+  const answer = revealed ? `<div class="answer-reveal nested-answer" role="status" aria-live="polite"><div class="feedback-title">${icon('star', true)}绕过来啦，你选对了！</div><p class="revealed-name" tabindex="-1">${escapeHTML(tree.name)}</p>${nestedSpeaker(tree.name, '听完整名字')}<div class="nested-name-formula" aria-label="完整名字的两张来源"><span class="formula-head"><small>取头卡的完整名字</small>${escapeHTML(tree.headSource.name)}</span><b>＋ 头 ＋</b><span class="formula-body"><small>取身体卡的完整名字</small>${escapeHTML(tree.bodySource.name)}</span></div>${nestedOriginHTML(tree)}</div>` : '';
+  const actions = revealed ? `<button class="primary-button" type="button" data-action="nest-random">${icon('shuffle')}同样 ${tree.depth} 层，再猜一组</button>` : stage === 'guess'
+    ? `<div class="guess-actions"><button class="primary-button" type="button" data-action="nest-choices">${icon('check')}我猜好了，选一选</button><button class="secondary-button" type="button" data-action="nest-hint">${icon('bulb')}给我一点提示</button></div>`
+    : stage === 'hint' ? `<button class="primary-button" type="button" data-action="nest-choices">${icon('check')}给我选项，我来选</button>`
+      : `<button class="text-button" type="button" data-action="nest-hint">${icon('bulb')}再看看提示</button>`;
+  const headIssue = compositionIssue(tree, tree.bodySource);
+  const bodyIssue = compositionIssue(tree.headSource, tree);
+  return `<div class="nested-challenge" data-nest-stage="${stage}"><ol class="quiz-steps" aria-label="猜一猜，找线索，选名字">${['猜一猜', '找线索', '选名字'].map((label, index) => `<li class="quiz-step ${!revealed && index === ['guess', 'hint', 'choices'].indexOf(stage) ? 'is-current' : ''}"><span class="quiz-step-icon">${icon(['eye', 'bulb', 'check'][index])}</span><span>${label}</span></li>`).join('')}</ol><h2>${revealed ? '这个名字，你记住了吗？' : '它的完整名字是什么？'}</h2>${!revealed ? '<p class="question-instruction">先看两张来源卡，自己说一说。想好了再选名字。</p>' : ''}${hint}${choices}${state.nestFeedback ? `<p class="feedback" role="status" aria-live="polite">${escapeHTML(state.nestFeedback)}</p>` : ''}${answer}<div class="nested-guess-actions">${actions}</div><section class="nested-promote"><h3>把这个结果，再拿来拼</h3><div class="nested-promote-buttons"><button class="secondary-button" type="button" data-action="nest-promote" data-part="head"${headIssue ? ' disabled' : ''}>拿它的头，再套一层</button><button class="secondary-button" type="button" data-action="nest-promote" data-part="body"${bodyIssue ? ' disabled' : ''}>拿它的身体，再套一层</button></div><p>${headIssue && bodyIssue ? nestingLimitText(headIssue) : headIssue || bodyIssue ? '灰色按钮会让名字太长，换短一点的来源再试试。' : '把它放进选中的来源卡，另一张保持原样。'}</p></section></div>`;
+}
+function nestedMixHTML() {
+  if (!state.nestTree) setNestedTree(randomComposition(2), { remember: false });
+  const tree = state.nestTree;
+  return `<section class="nested-screen screen-enter"><div class="topline">${modeTabs('mix')}<span class="progress-text">我的名字魔法</span></div>${mixStyleHTML()}<header class="nested-heading"><div><h1 tabindex="-1">名字套娃，<span>考考注意力</span></h1><p>拼好的朋友还能继续拼。米奇，试试能记住几层？</p></div><span class="nested-depth-badge">现在 ${tree.depth} 层<span>最多 ${MAX_NESTING} 层</span></span></header><div class="nested-toolbar"><div class="nested-levels"><span>随机叠几层？</span><div role="group" aria-label="选择随机组合层数">${Array.from({ length: MAX_NESTING }, (_, index) => `<button type="button" data-action="nest-level" data-depth="${index + 1}" aria-pressed="${tree.depth === index + 1}" aria-label="随机拼 ${index + 1} 层">${index + 1}</button>`).join('')}</div></div><div class="nested-tools"><button class="secondary-button" type="button" data-action="nest-random">${icon('shuffle')}随机交叉</button><button class="text-button" type="button" data-action="nest-swap">交换两个来源</button><button class="text-button" type="button" data-action="nest-undo"${state.nestUndo.length ? '' : ' disabled'}>退回上一步</button></div></div>${nestedPickerHTML()}<div class="game-card nested-game-card"><div class="game-layout"><div class="nested-stage"><p class="source-stage-title">点来源卡，看看取了哪一部分</p><div class="source-cards">${nestedSourceHTML('head')}${nestedSourceHTML('body')}</div><p class="source-image-note">淡色部分留下，亮色部分拿过来。</p><div class="source-result ${state.nestFocus ? `is-lit-${state.nestFocus}` : ''}"><p class="source-result-title">拼到一起 ↓</p>${art(tree.head, tree.body, '两张来源图组成的一个头和一个身体', 'nested-result-animal')}<div class="source-result-legend"><span>从绿色卡取头</span><span>从金色卡取身体</span></div></div><p class="nested-picture-rule">名字可以套娃，图里一直只有一个头和一个身体。</p></div>${nestedChallengeHTML()}</div></div><details class="nested-rules"><summary>套娃怎么算层数？</summary><p>原来的猫、猫头鹰和鹰是 0 层。拼一次是 1 层，再把拼好的动物作为来源，就能继续往上叠。两张来源中较深的层数，再加 1，就是新层数。</p><p>第 11、12 轮的组合都是 2 层。这里左右两张都能自由换，也能选自己刚拼过的作品。</p><p>最多 ${MAX_NESTING} 层、${MAX_NAME_LENGTH} 个字。长名字分段看，能少一点“脑袋打结”！</p></details></section>`;
+}
+function handleNestedAction(action, button) {
+  if (state.mode !== 'mix' || state.mixStyle !== 'nested' || !state.nestTree) return;
+  const tree = state.nestTree;
+  const part = button.dataset.part;
+  if (action === 'nest-speak') {
+    if (hasRecordedName(button.dataset.text)) say(button.dataset.text, { force: true });
+    return;
+  }
+  if (action === 'nest-focus') {
+    if (!['head', 'body'].includes(part)) return;
+    state.nestFocus = part; render();
+    $(`[data-action="nest-focus"][data-part="${part}"]`)?.focus({ preventScroll: true });
+    say(part === 'head' ? QUIZ_SPEECH.sourceHead : QUIZ_SPEECH.sourceBody, { force: true }); return;
+  }
+  if (action === 'nest-picker' || action === 'nest-picker-close') {
+    if (action === 'nest-picker' && !['head', 'body'].includes(part)) return;
+    const previous = state.nestPicker;
+    state.nestPicker = action === 'nest-picker' ? part : null;
+    render();
+    $(state.nestPicker ? '.nested-picker h2' : `[data-action="nest-picker"][data-part="${previous}"]`)?.focus(); return;
+  }
+  if (action === 'nest-hint') {
+    if (state.nestStage === 'revealed') return;
+    stopSpeech(); state.nestStage = 'hint'; state.nestFeedback = ''; render(); $('.nested-hint p')?.focus({ preventScroll: true }); return;
+  }
+  if (action === 'nest-choices') {
+    if (state.nestStage === 'revealed') return;
+    stopSpeech(); state.nestStage = 'choices'; state.nestChosen = null; state.nestFeedback = ''; render(); $('[data-action="nest-answer"]')?.focus({ preventScroll: true }); return;
+  }
+  if (action === 'nest-answer') {
+    const index = Number(button.dataset.choice);
+    if (state.nestStage !== 'choices' || !Number.isInteger(index) || index < 0 || index >= state.nestChoices.length) return;
+    stopSpeech(); state.nestChosen = index;
+    if (state.nestChoices[index] === tree.name) {
+      state.nestStage = 'revealed'; state.nestFeedback = ''; render(); $('.revealed-name')?.focus({ preventScroll: true }); celebrate();
+      if (hasRecordedName(tree.name)) say(tree.name);
+    } else {
+      state.nestFeedback = '再看看两张来源卡：两个完整名字，都要保留哦。'; render();
+      $(`[data-action="nest-answer"][data-choice="${index}"]`)?.focus({ preventScroll: true });
+    }
+    return;
+  }
+  let next;
+  let focusSelector = `[data-action="${action}"]`;
+  if (action === 'nest-random' || action === 'nest-level') {
+    const depth = action === 'nest-level' ? Number(button.dataset.depth) : tree.depth;
+    if (!Number.isInteger(depth) || depth < 1 || depth > MAX_NESTING) return;
+    next = randomComposition(depth, { previousTree: tree });
+    if (action === 'nest-level') focusSelector += `[data-depth="${depth}"]`;
+  } else if (action === 'nest-undo') {
+    if (!state.nestUndo.length) return;
+    next = state.nestUndo.pop();
+    setNestedTree(next, { remember: false }); render(); $('[data-action="nest-undo"]')?.focus({ preventScroll: true }); return;
+  } else if (action === 'nest-swap' || action === 'nest-promote' || action === 'nest-pick') {
+    let head = tree.headSource; let body = tree.bodySource;
+    if (action === 'nest-swap') { [head, body] = [body, head]; }
+    else if (action === 'nest-promote') {
+      if (!['head', 'body'].includes(part)) return;
+      if (part === 'head') head = tree; else body = tree;
+      focusSelector = `[data-action="nest-focus"][data-part="${part}"]`;
+    } else {
+      if (!['head', 'body'].includes(state.nestPicker)) return;
+      const source = nestedPool().find(node => node.key === button.dataset.key);
+      if (!source) return;
+      if (state.nestPicker === 'head') head = source; else body = source;
+      focusSelector = `[data-action="nest-picker"][data-part="${state.nestPicker}"]`;
+    }
+    const issue = compositionIssue(head, body);
+    if (issue) { toast(nestingLimitText(issue)); return; }
+    next = compose(head, body);
+    if (next.key === tree.key) {
+      if (action === 'nest-pick') { state.nestPicker = null; render(); $(focusSelector)?.focus(); }
+      else toast('这两张来源一样，换一张再试试。');
+      return;
+    }
+  } else return;
+  setNestedTree(next); render(); $(focusSelector)?.focus({ preventScroll: !['nest-pick', 'nest-promote'].includes(action) });
 }
 function finishHTML() {
   return `<section class="finish-screen screen-enter"><span class="eyebrow">${icon('sparkle')}名字魔法师，完成啦</span><div class="finish-art">${art('cat', 'owl', '戴着小星星的猫头猫头鹰')}<span class="medal" aria-hidden="true">${icon('star', true)}</span></div><h1 tabindex="-1">小小脑袋，大大想象！</h1><p>米奇，你完成了 ${LESSONS.length} 轮，发现了好多新名字。<br>再听听三位老朋友的英文名字吧。</p><div class="finish-stars" aria-label="收获${LESSONS.length}颗好奇心小星星">${Array.from({ length: LESSONS.length }, () => icon('star', true)).join('')}</div>
@@ -285,7 +441,12 @@ function prepareCurrentSpeech() {
     }
     if (q.sources) lines.push(q.sources.head.name, q.sources.body.name, QUIZ_SPEECH.sourceHead, QUIZ_SPEECH.sourceBody);
   } else if (state.mode === 'mix') {
-    lines = [SPEECH.mix, makeName(state.head, state.body, { literal: state.literal }), explainMix(state.head, state.body, { literal: state.literal })];
+    if (state.mixStyle === 'nested' && state.nestTree) {
+      lines = [state.nestTree.headSource.name, state.nestTree.bodySource.name, QUIZ_SPEECH.sourceHead, QUIZ_SPEECH.sourceBody];
+      if (state.nestStage === 'choices') lines.push(...state.nestChoices);
+      if (state.nestStage === 'revealed') lines.push(state.nestTree.name);
+      lines = lines.filter(hasRecordedName);
+    } else lines = [SPEECH.mix, makeName(state.head, state.body, { literal: state.literal }), explainMix(state.head, state.body, { literal: state.literal })];
   } else if (state.mode === 'bonus') {
     lines = [bonusSpeech(BONUS[state.bonus])];
   } else if (state.mode === 'finish') {
@@ -371,6 +532,12 @@ app.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button || button.disabled) return;
   const action = button.dataset.action;
+  if (action === 'mix-style') {
+    if (state.mode !== 'mix' || !['basic', 'nested'].includes(button.dataset.style)) return;
+    stopSpeech(); state.mixStyle = button.dataset.style;
+    render({ focus: true }); return;
+  }
+  if (action.startsWith('nest-')) { handleNestedAction(action, button); return; }
   if (action === 'english') {
     if (!englishIsUnlocked()) return;
     stopSpeech(); state.mode = 'english';
@@ -507,19 +674,20 @@ app.addEventListener('click', event => {
   }
   if (action === 'part') {
     const { part, animal } = button.dataset;
-    if (!['head', 'body'].includes(part) || !ids.includes(animal)) return;
+    if (state.mode !== 'mix' || state.mixStyle !== 'basic' || !['head', 'body'].includes(part) || !ids.includes(animal)) return;
     stopSpeech(); state[part] = animal; state.literal = false; render();
     $(`[data-part="${part}"][data-animal="${animal}"]`)?.focus({ preventScroll: true });
     announceMix(); return;
   }
   if (action === 'random') {
+    if (state.mode !== 'mix' || state.mixStyle !== 'basic') return;
     const current = ids.indexOf(state.head) * ids.length + ids.indexOf(state.body);
     const next = (current + 1 + Math.floor(Math.random() * 8)) % 9;
     state.head = ids[Math.floor(next / 3)]; state.body = ids[next % 3]; state.literal = false;
     stopSpeech(); render(); $('[data-action="random"]')?.focus({ preventScroll: true }); announceMix(); return;
   }
-  if (action === 'mix-speak') { say(explainMix(state.head, state.body, { literal: state.literal }), { force: true, slow: true }); return; }
-  if (action === 'literal') { state.literal = !state.literal; render(); $('[data-action="literal"]')?.focus({ preventScroll: true }); say(makeName(state.head, state.body, { literal: state.literal })); return; }
+  if (action === 'mix-speak') { if (state.mode === 'mix' && state.mixStyle === 'basic') say(explainMix(state.head, state.body, { literal: state.literal }), { force: true, slow: true }); return; }
+  if (action === 'literal') { if (state.mode !== 'mix' || state.mixStyle !== 'basic') return; state.literal = !state.literal; render(); $('[data-action="literal"]')?.focus({ preventScroll: true }); say(makeName(state.head, state.body, { literal: state.literal })); return; }
   if (action === 'bonus') { stopSpeech(); state.bonus = 0; state.mode = 'bonus'; render({ focus: true, scroll: true }); return; }
   if (action === 'bonus-next') { stopSpeech(); state.bonus = Math.min(state.bonus + 1, BONUS.length - 1); render({ focus: true, scroll: true }); return; }
   if (action === 'bonus-speak') { say(bonusSpeech(BONUS[state.bonus]), { force: true, slow: true }); return; }

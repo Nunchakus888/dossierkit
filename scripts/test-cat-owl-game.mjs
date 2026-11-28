@@ -21,8 +21,8 @@ const requestedRoot = args.length ? resolve(args[1]) : fileURLToPath(new URL('..
 const gameRoot = [requestedRoot, join(requestedRoot, 'dist'), join(requestedRoot, 'public/play/cat-owl')]
   .find(candidate => existsSync(join(candidate, 'app.js')) && existsSync(join(candidate, 'game-data.js')));
 if (!gameRoot) throw new Error('Cannot find app.js and game-data.js under the requested root, dist, or public/play/cat-owl.');
-const [animals, data, voice, manifest, english, englishManifest] = await Promise.all(
-  ['animals.js', 'game-data.js', 'voice-lines.js', 'voice-manifest.js', 'english-data.js', 'english-voice-manifest.js'].map(file => import(pathToFileURL(join(gameRoot, file)).href)),
+const [animals, data, voice, manifest, english, englishManifest, nested] = await Promise.all(
+  ['animals.js', 'game-data.js', 'voice-lines.js', 'voice-manifest.js', 'english-data.js', 'english-voice-manifest.js', 'nested-mix.js'].map(file => import(pathToFileURL(join(gameRoot, file)).href)),
 );
 const { animalSVG } = animals;
 const { ANIMALS, LESSONS, BONUS, makeName, explainMix } = data;
@@ -30,6 +30,7 @@ const { SPEECH, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech } = voice;
 const { VOICE_MANIFEST } = manifest;
 const { ENGLISH_WORDS, englishSpeechLines } = english;
 const { ENGLISH_VOICE_MANIFEST } = englishManifest;
+const { MAX_NESTING, MAX_NAME_LENGTH, baseAnimal, compose, randomComposition, starterSources, visibleSignature } = nested;
 assert.equal(LESSONS.length, 12);
 assert.equal(LESSONS[8].answer, '猫头鹰头猫头鹰');
 assert.equal(LESSONS[9].id, 'back-to-cat');
@@ -40,6 +41,7 @@ assert.equal(LESSONS[11].answer, '猫头猫头鹰头猫头鹰头猫');
 const elements = new Map();
 const spoken = [];
 const saved = [];
+const prepared = [];
 let playbackState;
 function element(selector) {
   if (!elements.has(selector)) elements.set(selector, {
@@ -52,9 +54,9 @@ function element(selector) {
   return elements.get(selector);
 }
 const context = vm.createContext({
-  ANIMALS, LESSONS, BONUS, animalSVG, makeName, explainMix, SPEECH, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech, VOICE_MANIFEST, ENGLISH_WORDS, englishSpeechLines, ENGLISH_VOICE_MANIFEST,
+  ANIMALS, LESSONS, BONUS, animalSVG, makeName, explainMix, SPEECH, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech, VOICE_MANIFEST, ENGLISH_WORDS, englishSpeechLines, ENGLISH_VOICE_MANIFEST, ...nested,
   createNarrator: ({ onState }) => { playbackState = onState; return {
-    stop() {}, retry() {}, prepare() { return Promise.resolve(); }, speak(text, options) { spoken.push({ text, options }); },
+    stop() {}, retry() {}, prepare(lines) { prepared.push([...lines]); return Promise.resolve(); }, speak(text, options) { spoken.push({ text, options }); },
     info: () => ({ recordings: 1, voiceName: 'Test voice', deviceVoice: null }),
   }; },
   document: { querySelector: element, activeElement: null, addEventListener() {}, hidden: false },
@@ -63,8 +65,8 @@ const context = vm.createContext({
   setTimeout: () => 1, clearTimeout() {}, console,
 });
 const source = await readFile(join(gameRoot, 'app.js'), 'utf8');
-vm.runInContext(source.replace(/^import .+;\s*$/gm, '') + '\n globalThis.TEST = { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH, englishHTML, englishTestHTML, englishDoneHTML };', context);
-const { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH, englishHTML, englishTestHTML, englishDoneHTML } = context.TEST;
+vm.runInContext(source.replace(/^import .+;\s*$/gm, '') + '\n globalThis.TEST = { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH, englishHTML, englishTestHTML, englishDoneHTML, setNestedTree, nestedPool };', context);
+const { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH, englishHTML, englishTestHTML, englishDoneHTML, setNestedTree, nestedPool } = context.TEST;
 const click = (action, extra = {}) => elements.get('#app').listeners.click({ target: { closest: () => ({ disabled: false, dataset: { action, ...extra } }) } });
 const count = (html, action) => [...html.matchAll(new RegExp(`data-action="${action}"`, 'g'))].length;
 const noReveal = html => { assert.equal(count(html, 'reveal'), 0); assert.ok(!html.includes('class="answer-reveal"')); assert.equal(count(html, 'next'), 0); };
@@ -364,3 +366,337 @@ assert.equal(count(homeHTML(), 'english'), 1, 'restarting the game retains the u
 click('english');
 assert.equal(state.mode, 'english');
 console.log('English epilogue passed: real animal artwork, 9 recording keys, English-language playback, spelling/sentence prompts, no answer before listening, wrong-answer retry, every word once, replay, and preserved game progress.');
+
+// The nested mixer has its own guessing state and must not change lesson progress.
+const sources = starterSources();
+const sourceRound11 = compose(sources[3], sources[5]);
+const sourceRound12 = compose(sources[4], sources[6]);
+const lessonState = () => JSON.stringify(Object.fromEntries([
+  'round', 'completed', 'answered', 'chosen', 'feedback', 'quizStage',
+  'hintRequested', 'hintStep', 'hintAttempt', 'hintFeedback', 'sourceFocus', 'englishUnlocked',
+].map(key => [key, state[key]])));
+const nestedState = () => JSON.stringify({
+  tree: state.nestTree?.key, stage: state.nestStage, choices: state.nestChoices,
+  chosen: state.nestChosen, feedback: state.nestFeedback, focus: state.nestFocus,
+  picker: state.nestPicker, undo: state.nestUndo.map(node => node.key),
+  history: state.nestHistory.map(node => node.key),
+});
+const noNestedReveal = html => {
+  assert.ok(!html.includes('class="answer-reveal'), 'the nested answer waits for a correct choice');
+  assert.ok(!html.includes('class="revealed-name"'));
+};
+const noNestedSpoiler = (html = mixHTML()) => {
+  noNestedReveal(html);
+  assert.equal(count(html, 'nest-answer'), 0, 'nested choices wait for a request');
+  // A one-layer cat/eagle name equals the ordinary word owl, which also appears
+  // in the rules. Longer nested answers must not appear anywhere in the markup.
+  if (state.nestTree.name.length > 3) {
+    assert.ok(!html.includes(state.nestTree.name), 'the complete answer is absent from text, attributes, and source-picker cards');
+  }
+};
+function assertNestedGuess() {
+  assert.equal(state.nestStage, 'guess');
+  assert.equal(state.nestChosen, null);
+  assert.equal(state.nestFeedback, '');
+  assert.equal(state.nestFocus, '');
+  assert.equal(state.nestPicker, null);
+  assert.equal(state.nestChoices.length, 3);
+  assert.equal(new Set(state.nestChoices).size, 3);
+  assert.equal(state.nestChoices.filter(name => name === state.nestTree.name).length, 1);
+  noNestedSpoiler();
+}
+function beginNested(tree) {
+  state.mode = 'mix'; state.mixStyle = 'nested';
+  state.nestUndo = []; state.nestHistory = [];
+  setNestedTree(tree, { remember: false });
+  assertNestedGuess();
+}
+function solveNested() {
+  click('nest-choices');
+  click('nest-answer', { choice: String(state.nestChoices.indexOf(state.nestTree.name)) });
+  assert.equal(state.nestStage, 'revealed');
+}
+function assertNestedPicture(tree = state.nestTree) {
+  const result = mixHTML().match(/<svg\b[^>]*\bclass="[^"]*\bnested-result-animal\b[^"]*"[\s\S]*?<\/svg>/)?.[0];
+  assert.ok(result, 'the composition has a result illustration');
+  assert.ok(result.includes(`data-head="${tree.head}" data-body="${tree.body}"`));
+  assert.equal((result.match(/class="animal-head"/g) || []).length, 1);
+  assert.equal((result.match(/class="animal-body"/g) || []).length, 1);
+}
+function nestedButton(action, attributes = {}) {
+  const button = [...mixHTML().matchAll(/<button\b[^>]*>/g)].map(match => match[0]).find(tag =>
+    tag.includes(`data-action="${action}"`) && Object.entries(attributes).every(([key, value]) => tag.includes(`data-${key}="${value}"`)));
+  assert.ok(button, `missing nested control ${action}`);
+  return button;
+}
+
+state.mode = 'quiz'; state.round = 6; state.completed = 6; state.sound = true; resetRound();
+click('hint');
+click('hint-part', { partKind: 'head', animal: LESSONS[state.round].head });
+const progressBeforeNesting = lessonState();
+const savesBeforeNesting = saved.length;
+click('mix');
+assert.equal(state.mixStyle, 'basic');
+assert.equal(state.nestTree, null);
+click('mix-style', { style: 'nested' });
+assert.equal(state.mode, 'mix');
+assert.equal(state.mixStyle, 'nested');
+assert.equal(state.nestTree.depth, 2, 'the first nested game starts at the round 11/12 level');
+assertNestedGuess();
+assertNestedPicture();
+assert.equal(lessonState(), progressBeforeNesting);
+assert.equal(saved.length, savesBeforeNesting);
+
+// Source selection can stay available before answering without printing the result's name.
+// Use a known long composition so an ordinary starter with the same flat name
+// cannot be mistaken for the current result card.
+beginNested(sourceRound12);
+for (const stage of ['guess', 'hint']) {
+  if (stage === 'hint') click('nest-hint');
+  click('nest-picker', { part: 'head' });
+  assert.equal(state.nestPicker, 'head');
+  assert.equal(state.nestStage, stage);
+  assert.ok(nestedPool().some(node => node.key === state.nestTree.key), 'the current result remains usable as a source');
+  noNestedSpoiler();
+  click('nest-picker-close');
+  assert.equal(state.nestPicker, null);
+  click('nest-answer', { choice: String(state.nestChoices.indexOf(state.nestTree.name)) });
+  assert.equal(state.nestStage, stage, 'a forged hidden answer event cannot solve a nested game');
+  noNestedSpoiler();
+}
+
+beginNested(sourceRound12);
+const beforeNestedGuessSpeech = spoken.length;
+click('nest-hint');
+assert.equal(state.nestStage, 'hint');
+noNestedSpoiler();
+click('nest-choices');
+assert.equal(state.nestStage, 'choices');
+assert.equal(count(mixHTML(), 'nest-answer'), 3);
+noNestedReveal(mixHTML());
+const correctNestedChoice = state.nestChoices.indexOf(state.nestTree.name);
+const wrongNestedChoice = (correctNestedChoice + 1) % 3;
+const choicesBeforeWrong = [...state.nestChoices];
+for (const invalidChoice of ['-1', '3', 'NaN', '1.5']) {
+  click('nest-answer', { choice: invalidChoice });
+  assert.equal(state.nestChosen, null);
+  assert.equal(state.nestStage, 'choices');
+}
+click('nest-answer', { choice: String(wrongNestedChoice) });
+assert.equal(state.nestStage, 'choices');
+assert.equal(state.nestChosen, wrongNestedChoice);
+assert.ok(state.nestFeedback);
+assert.deepEqual([...state.nestChoices], choicesBeforeWrong);
+assert.equal(count(mixHTML(), 'nest-answer'), 3);
+noNestedReveal(mixHTML());
+assert.ok(!spoken.slice(beforeNestedGuessSpeech).some(entry => entry.text === sourceRound12.name));
+click('nest-hint');
+noNestedSpoiler();
+click('nest-choices');
+assert.equal(state.nestChosen, null);
+assert.equal(state.nestFeedback, '');
+click('nest-answer', { choice: String(correctNestedChoice) });
+assert.equal(state.nestStage, 'revealed');
+assert.ok(mixHTML().includes(`class="revealed-name" tabindex="-1">${sourceRound12.name}</p>`));
+assert.equal(count(mixHTML(), 'nest-answer'), 0);
+const speechAfterSolve = spoken.length;
+for (const action of ['nest-answer', 'nest-hint', 'nest-choices']) click(action, { choice: String(wrongNestedChoice) });
+assert.equal(state.nestStage, 'revealed', 'old controls cannot reopen or change a solved game');
+assert.equal(spoken.length, speechAfterSolve);
+
+// Highlighting explains only which physical part was taken, in every active stage.
+beginNested(sourceRound11);
+for (const stage of ['guess', 'hint', 'choices']) {
+  if (stage === 'hint') click('nest-hint');
+  if (stage === 'choices') click('nest-choices');
+  const choices = [...state.nestChoices];
+  for (const part of ['head', 'body']) {
+    click('nest-focus', { part });
+    assert.equal(state.nestStage, stage);
+    assert.equal(state.nestTree, sourceRound11);
+    assert.equal(state.nestFocus, part);
+    assert.equal(state.nestChosen, null);
+    assert.deepEqual([...state.nestChoices], choices);
+    assert.ok(mixHTML().includes(`source-result is-lit-${part}`));
+    assert.equal(spoken.at(-1).text, part === 'head' ? QUIZ_SPEECH.sourceHead : QUIZ_SPEECH.sourceBody);
+    assert.notEqual(spoken.at(-1).text, state.nestTree.name);
+    if (stage !== 'choices') noNestedSpoiler();
+    else noNestedReveal(mixHTML());
+    assertNestedPicture();
+  }
+}
+const beforeInvalidFocus = nestedState();
+click('nest-focus', { part: 'tail' });
+assert.equal(nestedState(), beforeInvalidFocus);
+
+// Every changed source/level starts a new guess, even after a reveal or a wrong answer.
+solveNested();
+const beforeRandom = state.nestTree;
+click('nest-random');
+assert.equal(state.nestTree.depth, beforeRandom.depth);
+assert.notEqual(visibleSignature(state.nestTree), visibleSignature(beforeRandom));
+assertNestedGuess();
+click('nest-choices');
+click('nest-answer', { choice: String((state.nestChoices.indexOf(state.nestTree.name) + 1) % 3) });
+assert.ok(state.nestFeedback);
+click('nest-focus', { part: 'head' });
+click('nest-picker', { part: 'body' });
+click('nest-random');
+assertNestedGuess();
+for (let depth = 1; depth <= MAX_NESTING; depth++) {
+  solveNested();
+  click('nest-focus', { part: 'head' });
+  click('nest-picker', { part: 'body' });
+  click('nest-level', { depth: String(depth) });
+  assert.equal(state.nestTree.depth, depth);
+  assert.ok(state.nestTree.name.length <= MAX_NAME_LENGTH);
+  assertNestedGuess();
+  assertNestedPicture();
+}
+for (const depth of ['0', '6', '1.5', 'NaN']) {
+  const before = nestedState();
+  click('nest-level', { depth });
+  assert.equal(nestedState(), before, 'forged out-of-range layer controls are ignored');
+}
+
+beginNested(sourceRound11);
+solveNested();
+click('nest-focus', { part: 'body' });
+click('nest-picker', { part: 'head' });
+click('nest-swap');
+assert.equal(state.nestTree.headSource, sourceRound11.bodySource);
+assert.equal(state.nestTree.bodySource, sourceRound11.headSource);
+assert.equal(state.nestTree.name, sourceRound11.bodySource.name + '头' + sourceRound11.headSource.name);
+assert.equal(state.nestTree.head, sourceRound11.bodySource.head);
+assert.equal(state.nestTree.body, sourceRound11.headSource.body);
+assertNestedGuess();
+assertNestedPicture();
+
+beginNested(compose(baseAnimal('cat'), baseAnimal('eagle')));
+solveNested();
+click('nest-picker', { part: 'head' });
+const beforeUnknownPick = nestedState();
+click('nest-pick', { key: 'unknown-source' });
+assert.equal(nestedState(), beforeUnknownPick);
+click('nest-pick', { key: sources[3].key }); // eagle head, cat body: only its head is used.
+assert.equal(state.nestTree.headSource.key, sources[3].key);
+assert.equal(state.nestTree.head, 'eagle');
+assert.equal(state.nestTree.body, 'eagle');
+assertNestedGuess();
+solveNested();
+click('nest-picker', { part: 'body' });
+click('nest-pick', { key: sources[4].key }); // cat head, owl body: only its body is used.
+assert.equal(state.nestTree.head, 'eagle');
+assert.equal(state.nestTree.body, 'owl');
+assert.equal(state.nestTree.name, sources[3].name + '头' + sources[4].name);
+assertNestedGuess();
+assertNestedPicture();
+const noPickerState = nestedState();
+click('nest-pick', { key: sources[0].key });
+assert.equal(nestedState(), noPickerState, 'a stale source-card event requires an open picker');
+
+for (const part of ['head', 'body']) {
+  beginNested(sourceRound12);
+  solveNested();
+  click('nest-promote', { part });
+  assert.equal(state.nestTree.depth, sourceRound12.depth + 1);
+  assert.equal(state.nestTree[`${part}Source`], sourceRound12);
+  const other = part === 'head' ? 'body' : 'head';
+  assert.equal(state.nestTree[`${other}Source`], sourceRound12[`${other}Source`]);
+  assertNestedGuess();
+  assertNestedPicture();
+}
+
+beginNested(sourceRound11);
+click('nest-swap');
+const swappedTree = state.nestTree;
+click('nest-promote', { part: 'head' });
+assert.equal(state.nestUndo.length, 2);
+solveNested();
+click('nest-undo');
+assert.equal(state.nestTree, swappedTree);
+assert.equal(state.nestUndo.length, 1);
+assertNestedGuess();
+click('nest-undo');
+assert.equal(state.nestTree, sourceRound11);
+assert.equal(state.nestUndo.length, 0);
+assertNestedGuess();
+const noUndoState = nestedState();
+click('nest-undo');
+assert.equal(nestedState(), noUndoState);
+
+// Disabled markup is only a UI aid: handlers must enforce both limits on their own.
+const fiveLayers = randomComposition(MAX_NESTING, { rng: () => 0 });
+beginNested(fiveLayers);
+click('nest-choices');
+click('nest-picker', { part: 'head' });
+assert.ok(nestedButton('nest-pick', { key: fiveLayers.key }).includes(' disabled'));
+const beforeDepthLimit = nestedState();
+for (const part of ['head', 'body']) {
+  assert.ok(nestedButton('nest-promote', { part }).includes(' disabled'));
+  click('nest-promote', { part }); // click() deliberately supplies disabled:false.
+  assert.equal(nestedState(), beforeDepthLimit);
+  assert.ok(element('#toast').textContent.includes('5 层'));
+}
+click('nest-pick', { key: fiveLayers.key });
+assert.equal(nestedState(), beforeDepthLimit);
+assert.ok(element('#toast').textContent.includes('5 层'));
+
+function balancedOwl(depth) {
+  if (!depth) return baseAnimal('owl');
+  const child = balancedOwl(depth - 1);
+  return compose(child, child);
+}
+const longTree = compose(balancedOwl(3), baseAnimal('cat'));
+assert.equal(longTree.name.length, MAX_NAME_LENGTH);
+assert.equal(longTree.depth, 4);
+beginNested(longTree);
+assertNestedPicture();
+click('nest-picker', { part: 'body' });
+assert.ok(nestedButton('nest-pick', { key: baseAnimal('owl').key }).includes(' disabled'));
+const beforeLengthLimit = nestedState();
+for (const part of ['head', 'body']) {
+  assert.ok(nestedButton('nest-promote', { part }).includes(' disabled'));
+  click('nest-promote', { part });
+  assert.equal(nestedState(), beforeLengthLimit);
+  assert.ok(element('#toast').textContent.includes('短一点'));
+}
+click('nest-pick', { key: baseAnimal('owl').key });
+assert.equal(nestedState(), beforeLengthLimit);
+assert.ok(element('#toast').textContent.includes('短一点'));
+
+// New names without recordings stay silent; no device-speech fallback is requested.
+let unrecordedTree = compose(baseAnimal('eagle'), baseAnimal('eagle'));
+for (let depth = 2; depth <= MAX_NESTING; depth++) unrecordedTree = compose(baseAnimal('eagle'), unrecordedTree);
+assert.equal(Object.hasOwn(VOICE_MANIFEST.clips, unrecordedTree.name), false);
+beginNested(unrecordedTree);
+const beforeUnrecordedSpeech = spoken.length;
+const beforeUnrecordedPrepare = prepared.length;
+for (const stage of ['guess', 'hint', 'choices']) {
+  if (stage === 'hint') click('nest-hint');
+  if (stage === 'choices') click('nest-choices');
+  click('nest-speak', { text: unrecordedTree.name });
+  assert.equal(spoken.length, beforeUnrecordedSpeech);
+  for (const [, text] of mixHTML().matchAll(/data-action="nest-speak" data-text="([^"]*)"/g)) {
+    assert.ok(Object.hasOwn(VOICE_MANIFEST.clips, text), 'only recorded names get a speaker button');
+  }
+}
+click('nest-answer', { choice: String(state.nestChoices.indexOf(unrecordedTree.name)) });
+assert.equal(state.nestStage, 'revealed');
+assert.equal(spoken.length, beforeUnrecordedSpeech, 'revealing a new name does not invoke synthetic speech');
+click('nest-speak', { text: unrecordedTree.name });
+assert.equal(spoken.length, beforeUnrecordedSpeech);
+assert.ok(!mixHTML().includes(`data-text="${unrecordedTree.name}"`));
+for (const lines of prepared.slice(beforeUnrecordedPrepare)) {
+  assert.ok(lines.every(line => Object.hasOwn(VOICE_MANIFEST.clips, line)), 'nested audio preparation requests existing recordings only');
+}
+
+assert.equal(lessonState(), progressBeforeNesting, 'all nested play preserves the in-progress main question and English unlock');
+assert.equal(saved.length, savesBeforeNesting, 'nested play never writes twelve-round progress');
+const lastNestedTree = state.nestTree;
+click('mix-style', { style: 'basic' });
+assert.equal(count(mixHTML(), 'part'), 6);
+click('mix-style', { style: 'nested' });
+assert.equal(state.nestTree, lastNestedTree, 'switching mixer styles preserves the current nested work');
+assert.equal(lessonState(), progressBeforeNesting);
+console.log('Nested mixer passed: independent default 2-layer game, no answer in initial/hint/picker, requested choices, retry/reveal, highlight-only source taps, random/swap/manual/promote resets, accurate single head/body, undo, forged-action limits at 5 layers/33 characters, and recorded-only audio.');
