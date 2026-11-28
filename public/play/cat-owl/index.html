@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>咦，谁的头？ · 小小换头家</title>
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
-  <link rel="stylesheet" href="./app.css">
+  <link rel="stylesheet" href="./app.css?v=2">
 </head>
 <body>
   <div class="sky-decoration" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -29,20 +29,32 @@
     <footer class="site-footer"><span>慢慢想，大声说，开心玩。</span><button id="about-button" type="button">给大人的小纸条</button></footer>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <aside id="audio-notice" class="audio-notice" aria-label="声音提示" hidden>
+    <p id="audio-notice-text" role="status" aria-live="polite"></p>
+    <div class="audio-notice-actions"><button id="audio-retry" type="button">再试一次</button><button id="audio-settings" type="button">声音设置</button><button id="audio-dismiss" type="button" aria-label="关闭声音提示">关闭</button></div>
+  </aside>
   <div id="celebration" class="celebration" aria-hidden="true"></div>
   <dialog id="help-dialog" aria-labelledby="dialog-title">
     <div class="dialog-top"><span class="eyebrow">一起玩，更有趣</span><button class="icon-button" id="close-help" type="button" aria-label="关闭说明" title="关闭说明"></button></div>
     <h2 id="dialog-title">给大人的小纸条</h2>
-    <p>先让小朋友认一认猫、猫头鹰和鹰，再一起玩换头。不会读字也没关系，点小喇叭听，或者先说出答案，再点“揭晓”。</p>
-    <div class="help-tip"><strong>猜一猜</strong><span>先看头，再看身体。答错可以再试，没有倒计时。</span></div>
+    <p>先认一认动物，再一起玩换头。每一轮先看图、听题，让小朋友自由说出答案；准备好后，点“我猜好啦，揭晓”。</p>
+    <div class="help-tip"><strong>猜一猜</strong><span>想不出来先要一点观察提示，还没猜到再要选项。答错可以再试，没有倒计时。</span></div>
     <div class="help-tip"><strong>拼一拼</strong><span>点一下换头，点一下换身体，创造自己的小动物。</span></div>
     <div class="help-tip"><strong>绕口令彩蛋</strong><span>通关后和大人一起试试。长名字只是文字游戏，不是动物知识。</span></div>
     <p class="small-note">猫头鹰是一种鸟，不是猫和鹰拼起来的。游戏中的混合动物是想象出来的。</p>
-    <p class="small-note">进度只保存在当前浏览器。语音使用设备自带的朗读功能，不使用麦克风；声音和可用性因设备而异。</p>
+    <section class="voice-settings" aria-labelledby="voice-settings-title">
+      <h3 id="voice-settings-title">声音小帮手</h3>
+      <p id="voice-source"></p>
+      <div class="voice-test-actions"><button id="voice-test" class="secondary-button" type="button">试听一句</button><button id="device-voice-test" class="text-button" type="button" hidden>试试设备朗读</button></div>
+      <audio id="narration-audio" controls playsinline preload="none" aria-label="语音播放器"></audio>
+      <p id="audio-playback-status" class="small-note" role="status" aria-live="polite">点“试听一句”，听听现在的声音。</p>
+      <p class="small-note">没有声音时，先点“试听一句”或播放器的播放键，再确认手机媒体音量和蓝牙耳机的声音。若在聊天应用内打开，也可以复制链接到手机浏览器再试。</p>
+    </section>
+    <p class="small-note">进度只保存在当前浏览器。游戏不使用麦克风，也不会录下小朋友的回答。配音由语音模型合成。</p>
     <details><summary>灵感来源</summary><p>改编自“猫头鹰／鹰头猫”换头梗图，动物插画与交互为本游戏重新绘制制作。</p><a href="https://www.win3000.com/pic/8943_9.html" target="_blank" rel="noopener noreferrer">查看原梗图</a></details>
     <button id="close-help-primary" class="primary-button" type="button">知道啦，去玩吧</button>
   </dialog>
   <noscript><div class="no-js">这个小游戏需要开启 JavaScript。请在手机浏览器中打开后再试。</div></noscript>
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=2"></script>
 </body>
 </html>

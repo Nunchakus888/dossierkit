@@ -1,5 +1,8 @@
 import { animalSVG } from './animals.js';
-import { ANIMALS, LESSONS, BONUS, makeName, explainMix } from './game-data.js';
+import { ANIMALS, LESSONS, BONUS, makeName, explainMix } from './game-data.js?v=2';
+import { SPEECH, bonusSpeech } from './voice-lines.js?v=2';
+import { VOICE_MANIFEST } from './voice-manifest.js?v=2';
+import { createNarrator } from './audio-player.js?v=2';
 
 const $ = (selector) => document.querySelector(selector);
 const app = $('#app');
@@ -34,12 +37,10 @@ function readProgress() {
   } catch { return { completed: 0, sound: false }; }
 }
 const saved = readProgress();
-const state = { mode: 'home', round: 0, completed: saved.completed, sound: saved.sound, answered: false, chosen: null, feedback: '', hintShown: false, head: 'cat', body: 'owl', bonus: 0, literal: false };
-const canSpeak = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+const state = { mode: 'home', round: 0, completed: saved.completed, sound: saved.sound, answered: false, chosen: null, feedback: '', quizStage: 'guess', head: 'cat', body: 'owl', bonus: 0, literal: false };
 let toastTimer;
-let speechTimer;
-let speechSequence = 0;
 let lastFocusedElement;
+const narrator = createNarrator({ element: $('#narration-audio'), manifest: VOICE_MANIFEST, onState: updateAudioState });
 function saveProgress() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ completed: state.completed, sound: state.sound })); } catch { /* Play remains available in private or restricted browsers. */ }
 }
@@ -50,34 +51,31 @@ function toast(message) {
   toastTimer = setTimeout(() => $('#toast').classList.remove('visible'), 3400);
 }
 function stopSpeech() {
-  speechSequence += 1;
-  clearTimeout(speechTimer);
-  if (canSpeak) window.speechSynthesis.cancel();
+  narrator.stop();
 }
 function announceMix() {
   const isWordplayOwl = state.head === 'cat' && state.body === 'eagle';
   say(isWordplayOwl ? explainMix(state.head, state.body) : makeName(state.head, state.body, { literal: state.literal }));
 }
 function say(text, { force = false, slow = false } = {}) {
-  if (!force && !state.sound) return;
-  if (!canSpeak) { if (force) toast('这台设备暂时不能朗读，可以请大人读一读。'); return; }
-  stopSpeech();
-  const sequence = speechSequence;
-  const utterance = new SpeechSynthesisUtterance(String(text));
-  utterance.lang = 'zh-CN';
-  utterance.rate = slow ? 0.67 : 0.82;
-  utterance.pitch = 1.03;
-  const voices = speechSynthesis.getVoices();
-  const voice = voices.find(v => /^zh[-_]CN/i.test(v.lang)) || voices.find(v => /^zh/i.test(v.lang));
-  if (voice) utterance.voice = voice;
-  utterance.onerror = event => {
-    if (sequence !== speechSequence || ['canceled', 'interrupted'].includes(event.error)) return;
-    toast('这次没有读出声音，可以再点一次小喇叭。');
-  };
-  // Keep a reference for WebKit until the utterance has finished.
-  window.__headSwapUtterance = utterance;
-  utterance.onend = () => { if (window.__headSwapUtterance === utterance) window.__headSwapUtterance = null; };
-  speechSynthesis.speak(utterance);
+  if (!force && !state.sound) { stopSpeech(); return; }
+  narrator.speak(text, { slow });
+}
+function updateAudioState(playback) {
+  const failed = ['blocked', 'error', 'unavailable'].includes(playback.state);
+  $('#audio-notice').hidden = !failed;
+  $('#audio-notice-text').textContent = failed ? playback.message : '';
+  $('#sound-button').classList.toggle('is-speaking', playback.state === 'playing');
+  $('#sound-button').classList.toggle('is-loading', playback.state === 'loading');
+  $('#audio-playback-status').textContent = playback.message || '点“试听一句”，听听现在的声音。';
+  updateVoiceInfo();
+}
+function updateVoiceInfo() {
+  const info = narrator.info();
+  $('#voice-source').textContent = info.recordings
+    ? `当前声音：${info.provider === 'doubao' ? '豆包 · ' : ''}${info.voiceName || '中文配音'}。点小喇叭播放已准备好的音频。`
+    : info.deviceVoice ? `当前声音：设备中文朗读（${info.deviceVoice}）。` : '当前设备未提供可用的中文朗读。';
+  $('#device-voice-test').hidden = !info.deviceVoice || !info.recordings;
 }
 function updateHeader() {
   const soundButton = $('#sound-button');
@@ -85,7 +83,6 @@ function updateHeader() {
   soundButton.setAttribute('aria-pressed', String(state.sound));
   soundButton.setAttribute('aria-label', state.sound ? '关闭自动语音' : '开启语音');
   soundButton.title = state.sound ? '关闭自动语音' : '开启语音';
-  if (!canSpeak) { soundButton.setAttribute('aria-label', '查看语音说明'); soundButton.title = '查看语音说明'; }
 }
 function art(head, body, label = '一位小动物朋友', extraClass = '', headOnly = false) {
   return animalSVG(head, body, { className: `animal ${extraClass}`, label, decorated: false, headOnly });
@@ -104,8 +101,8 @@ function homeHTML() {
     <h1>咦，<em>谁的头？</em></h1>
     <p class="home-description">猫和猫头鹰，换个头会叫什么？<br>看一看，猜一猜，一起玩名字魔法。</p>
     <div class="intro-friends">
-      <div class="friend-card"><span class="friend-sticker">会喵喵叫的我</span>${art('cat', 'cat', '一只猫')}<div class="friend-name">猫<button type="button" data-action="speak" data-text="猫。小猫喵喵叫。" aria-label="听一听猫的名字" title="听一听">${icon('sound')}</button></div></div>
-      <div class="friend-card"><span class="friend-sticker">圆圆眼睛的我</span>${art('owl', 'owl', '一只猫头鹰')}<div class="friend-name">猫头鹰<button type="button" data-action="speak" data-text="猫头鹰。猫头鹰是一种鸟。" aria-label="听一听猫头鹰的名字" title="听一听">${icon('sound')}</button></div></div>
+      <div class="friend-card"><span class="friend-sticker">会喵喵叫的我</span>${art('cat', 'cat', '一只猫')}<div class="friend-name">猫<button type="button" data-action="speak" data-text="${SPEECH.cat}" aria-label="听一听猫的名字" title="听一听">${icon('sound')}</button></div></div>
+      <div class="friend-card"><span class="friend-sticker">圆圆眼睛的我</span>${art('owl', 'owl', '一只猫头鹰')}<div class="friend-name">猫头鹰<button type="button" data-action="speak" data-text="${SPEECH.owl}" aria-label="听一听猫头鹰的名字" title="听一听">${icon('sound')}</button></div></div>
       <span class="between-friends" aria-hidden="true">?</span>
     </div>
     <div class="home-actions"><button class="primary-button" type="button" data-action="start">${icon('play', true)}${resume ? '继续猜一猜' : state.completed === LESSONS.length ? '再猜一遍' : '开始猜一猜'}</button><button class="secondary-button" type="button" data-action="mix">${icon('puzzle')}我想自己拼</button></div>
@@ -115,21 +112,21 @@ function homeHTML() {
 }
 function quizHTML() {
   const q = LESSONS[state.round];
-  const choices = q.choices.map((choice, index) => {
-    const correct = state.answered && choice === q.answer;
-    const tried = !state.answered && state.chosen === index;
-    return `<div class="choice-row ${correct ? 'is-correct' : tried ? 'is-try' : state.answered ? 'is-dim' : ''}"><button class="choice-button" type="button" data-action="answer" data-choice="${index}" ${state.answered ? 'disabled' : ''}><span class="choice-index" aria-hidden="true">${correct ? icon('check') : String.fromCharCode(65 + index)}</span><span>${escapeHTML(choice)}</span></button><button class="choice-speaker" type="button" data-action="speak" data-text="${escapeHTML(choice)}" aria-label="听选项${String.fromCharCode(65 + index)}：${escapeHTML(choice)}" title="听这个名字">${icon('sound')}</button></div>`;
-  }).join('');
-  const feedback = state.answered ? `<div class="feedback-title">${icon('star', true)}${state.chosen === null ? '原来是这样呀！' : state.round === LESSONS.length - 1 ? '哈哈，是老朋友！' : '你发现啦！'}</div><p class="explanation">${escapeHTML(q.explanation)}</p>${q.segments.length > 1 ? partsHTML(q.segments) : ''}` : escapeHTML(state.feedback);
+  // Only create the answer choices after the child explicitly asks for them.
+  // Keeping them out of the DOM also prevents screen readers from spoiling a guess.
+  const choices = !state.answered && state.quizStage === 'choices' ? `<div class="choices" aria-label="选择一个名字">${q.choices.map((choice, index) => `<div class="choice-row ${state.chosen === index ? 'is-try' : ''}"><button class="choice-button" type="button" data-action="answer" data-choice="${index}"><span class="choice-index" aria-hidden="true">${String.fromCharCode(65 + index)}</span><span>${escapeHTML(choice)}</span></button><button class="choice-speaker" type="button" data-action="speak" data-text="${escapeHTML(choice)}" aria-label="听选项${String.fromCharCode(65 + index)}：${escapeHTML(choice)}" title="听这个名字">${icon('sound')}</button></div>`).join('')}</div>` : '';
+  const hint = !state.answered && state.quizStage !== 'guess' ? `<aside class="observation-hint" aria-label="观察小线索"><div class="hint-heading"><span>${icon('bulb')}观察小线索</span><button class="icon-button" type="button" data-action="speak" data-text="${escapeHTML(q.hint)}" aria-label="再听一遍提示" title="听提示">${icon('sound')}</button></div><p tabindex="-1">${escapeHTML(q.hint)}</p></aside>` : '';
+  const revealTitle = state.chosen === null ? '原来是这样呀！' : state.round === LESSONS.length - 1 ? '哈哈，是老朋友！' : '你发现啦！';
+  const answer = state.answered ? `<div class="answer-reveal" role="status" aria-live="polite"><div class="feedback-title">${icon('star', true)}${revealTitle}</div><div class="answer-heading"><p class="revealed-name" tabindex="-1">${escapeHTML(q.answer)}</p><button class="icon-button" type="button" data-action="speak" data-text="${escapeHTML(q.answer)}" aria-label="听答案：${escapeHTML(q.answer)}" title="听答案">${icon('sound')}</button></div>${q.segments.length > 1 ? partsHTML(q.segments) : ''}<p class="explanation">${escapeHTML(q.explanation)}</p></div><button class="primary-button next-button" data-action="next" type="button">${state.round === LESSONS.length - 1 ? '收下我的小星星' : '看看下一位朋友'}${icon('sparkle')}</button>` : '';
+  const actions = !state.answered ? `<div class="guess-actions"><button class="primary-button reveal-button" data-action="reveal" type="button">${icon('eye')}我猜好啦，揭晓</button>${state.quizStage === 'guess' ? `<button class="secondary-button hint-button" data-action="hint" type="button">${icon('bulb')}给我一点提示</button>` : state.quizStage === 'hint' ? `<button class="secondary-button choices-button" data-action="choices" type="button">还是没猜到，给我选项</button>` : ''}</div>` : '';
   return `<section class="screen-enter"><div class="topline">${modeTabs('quiz')}${progress()}</div>
     <div class="game-card"><div class="game-layout">
       <div class="animal-stage"><span class="stage-label">${escapeHTML(q.phase)}</span><span class="stage-spark" aria-hidden="true">✧</span><span class="stage-spark second" aria-hidden="true">✦</span>${art(q.head, q.body, '请观察这位动物朋友的头和身体', 'animal-pop')}<span class="stage-footnote">${q.phase === '认识朋友' ? '记住它的样子，等会儿会用到哦' : '先看看头，再看看身体'}</span></div>
-      <div class="question-panel"><div class="question-head"><div><p class="question-kicker">${state.round < 3 ? '认识一下' : state.round === 9 ? '最后一个小惊喜' : '名字魔法时间'}</p><h1 tabindex="-1">${escapeHTML(q.question)}</h1></div><button type="button" class="icon-button" data-action="question" aria-label="听题目" title="听题目">${icon('sound')}</button></div>
-        <p class="question-instruction">${state.round < 3 || state.round === 9 ? '先说出来，再点一个答案。' : q.literal ? '按“谁＋头＋谁”，把名字接起来。' : '把头和身体的名字，接在一起。'}</p>
-        <div class="choices" aria-label="选择一个名字">${choices}</div>
-        ${!state.answered ? `<div class="round-helper"><button class="text-button" data-action="hint" type="button">${icon('bulb')}给我一点提示</button><button class="text-button" data-action="reveal" type="button">我说好啦，揭晓</button></div>` : ''}
-        <div class="feedback" role="status" aria-live="polite">${feedback}</div>
-        ${state.answered ? `<button class="primary-button next-button" data-action="next" type="button">${state.round === LESSONS.length - 1 ? '收下我的小星星' : '看看下一位朋友'}${icon('sparkle')}</button>` : ''}
+      <div class="question-panel progressive-question" data-quiz-stage="${state.answered ? 'revealed' : state.quizStage}"><div class="question-head"><div><p class="question-kicker">${state.answered ? '一起看看答案' : state.quizStage === 'guess' ? '先自己猜一猜' : state.quizStage === 'hint' ? '看一看，再想一想' : '听听名字，再选一选'}</p><h1 tabindex="-1">${escapeHTML(q.question)}</h1></div><button type="button" class="icon-button" data-action="question" aria-label="听题目" title="听题目">${icon('sound')}</button></div>
+        ${!state.answered ? `<p class="question-instruction">${state.quizStage === 'choices' ? '可以点小喇叭听名字，再选一个。' : '说出你想到的名字，准备好再揭晓。'}</p>` : ''}
+        ${hint}${choices}
+        ${!state.answered && state.feedback ? `<div class="feedback" role="status" aria-live="polite">${escapeHTML(state.feedback)}</div>` : ''}
+        ${actions}${answer}
       </div>
     </div></div><p class="under-card">${icon('leaf')}不用着急，换个想法再试试。</p>
   </section>`;
@@ -162,7 +159,7 @@ function render({ focus = false, scroll = false } = {}) {
   if (focus) $('main h1')?.focus({ preventScroll: true });
   if (scroll) window.scrollTo({ top: 0, behavior: 'instant' });
 }
-function resetRound() { state.answered = false; state.chosen = null; state.feedback = ''; state.hintShown = false; }
+function resetRound() { state.answered = false; state.chosen = null; state.feedback = ''; state.quizStage = 'guess'; }
 function start(restart = false) {
   stopSpeech();
   if (restart || state.completed === LESSONS.length) { state.completed = 0; state.round = 0; saveProgress(); }
@@ -186,31 +183,37 @@ function reveal(chosen = null) {
   state.completed = Math.max(state.completed, state.round + 1);
   saveProgress();
   render();
-  $('[data-action="next"]')?.focus({ preventScroll: true });
+  $('.revealed-name')?.focus({ preventScroll: true });
   celebrate();
-  say(`${chosen === null ? '原来是这样呀。' : '你发现啦！'}${q.explanation}`);
+  say(q.explanation);
 }
 function openHelp() {
   stopSpeech();
   lastFocusedElement = document.activeElement;
   const dialog = $('#help-dialog');
+  updateVoiceInfo();
   if (!dialog.open) dialog.showModal();
 }
-function closeHelp() { $('#help-dialog').close(); lastFocusedElement?.focus(); }
+function closeHelp() { stopSpeech(); $('#help-dialog').close(); lastFocusedElement?.focus(); }
 $('#help-button').innerHTML = icon('help');
 $('#close-help').innerHTML = icon('close');
 $('#help-button').addEventListener('click', openHelp);
 $('#about-button').addEventListener('click', openHelp);
 $('#close-help').addEventListener('click', closeHelp);
 $('#close-help-primary').addEventListener('click', closeHelp);
+$('#help-dialog').addEventListener('cancel', stopSpeech);
+$('#audio-retry').addEventListener('click', () => narrator.retry());
+$('#audio-settings').addEventListener('click', openHelp);
+$('#audio-dismiss').addEventListener('click', stopSpeech);
+$('#voice-test').addEventListener('click', () => say(SPEECH.test, { force: true }));
+$('#device-voice-test').addEventListener('click', () => narrator.speak(SPEECH.test, { device: true }));
 $('#help-dialog').addEventListener('click', event => { if (event.target === $('#help-dialog')) { const box = event.target.getBoundingClientRect(); if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) closeHelp(); } });
 $('#home-button').addEventListener('click', () => { stopSpeech(); state.mode = 'home'; render({ scroll: true }); });
 $('#sound-button').addEventListener('click', () => {
-  if (!canSpeak) { toast('这台设备暂时不能朗读，可以请大人读一读。'); return; }
   state.sound = !state.sound;
   saveProgress();
   updateHeader();
-  if (state.sound) say('声音打开啦！点小喇叭，也可以单独听名字。', { force: true });
+  if (state.sound) say(SPEECH.welcome, { force: true });
   else { stopSpeech(); toast('自动语音已关闭，仍可以点小喇叭听。'); }
 });
 app.addEventListener('click', event => {
@@ -226,17 +229,28 @@ app.addEventListener('click', event => {
     else start();
     return;
   }
-  if (action === 'mix') { stopSpeech(); state.mode = 'mix'; render({ focus: true, scroll: true }); say('点一下换头，点一下换身体，拼出你的新朋友吧。'); return; }
+  if (action === 'mix') { stopSpeech(); state.mode = 'mix'; render({ focus: true, scroll: true }); say(SPEECH.mix); return; }
   if (action === 'question') { say(LESSONS[state.round].speech, { force: true }); return; }
-  if (action === 'hint') { state.feedback = LESSONS[state.round].hint; state.hintShown = true; render(); $('[data-action="hint"]')?.focus({ preventScroll: true }); say(state.feedback, { force: true }); return; }
+  if (action === 'hint') {
+    if (state.mode !== 'quiz' || state.answered || state.quizStage !== 'guess') return;
+    state.quizStage = 'hint'; state.feedback = ''; render();
+    $('.observation-hint p')?.focus({ preventScroll: true });
+    say(LESSONS[state.round].hint, { force: true }); return;
+  }
+  if (action === 'choices') {
+    if (state.mode !== 'quiz' || state.answered || state.quizStage !== 'hint') return;
+    state.quizStage = 'choices'; state.feedback = ''; state.chosen = null; render();
+    $('[data-action="answer"]')?.focus({ preventScroll: true });
+    say(SPEECH.choices); return;
+  }
   if (action === 'reveal') { reveal(); return; }
   if (action === 'answer') {
-    if (state.answered || state.mode !== 'quiz') return;
+    if (state.answered || state.mode !== 'quiz' || state.quizStage !== 'choices') return;
     const index = Number(button.dataset.choice);
     if (LESSONS[state.round].choices[index] === LESSONS[state.round].answer) reveal(index);
     else {
       state.chosen = index;
-      state.feedback = `再看看，慢慢想。${LESSONS[state.round].hint}`;
+      state.feedback = SPEECH.retry;
       render();
       $(`[data-choice="${index}"]`)?.focus({ preventScroll: true });
       say(state.feedback);
@@ -247,7 +261,7 @@ app.addEventListener('click', event => {
     if (!state.answered) return;
     stopSpeech();
     if (state.round < LESSONS.length - 1) { state.round += 1; resetRound(); render({ focus: true, scroll: true }); say(LESSONS[state.round].speech); }
-    else { state.mode = 'finish'; render({ focus: true, scroll: true }); celebrate(); say('小小脑袋，大大想象！十轮都完成啦。去拼出你的新朋友吧。'); }
+    else { state.mode = 'finish'; render({ focus: true, scroll: true }); celebrate(); say(SPEECH.finish); }
     return;
   }
   if (action === 'part') {
@@ -267,9 +281,10 @@ app.addEventListener('click', event => {
   if (action === 'literal') { state.literal = !state.literal; render(); $('[data-action="literal"]')?.focus({ preventScroll: true }); say(makeName(state.head, state.body, { literal: state.literal })); return; }
   if (action === 'bonus') { stopSpeech(); state.bonus = 0; state.mode = 'bonus'; render({ focus: true, scroll: true }); return; }
   if (action === 'bonus-next') { stopSpeech(); state.bonus = Math.min(state.bonus + 1, BONUS.length - 1); render({ focus: true, scroll: true }); return; }
-  if (action === 'bonus-speak') { say(`${BONUS[state.bonus].segments.join('，')}。${BONUS[state.bonus].explanation}`, { force: true, slow: true }); return; }
+  if (action === 'bonus-speak') { say(bonusSpeech(BONUS[state.bonus]), { force: true, slow: true }); return; }
   if (action === 'finish') { stopSpeech(); state.mode = 'finish'; render({ focus: true, scroll: true }); }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopSpeech(); });
 window.addEventListener('pagehide', stopSpeech);
 render();
+updateVoiceInfo();

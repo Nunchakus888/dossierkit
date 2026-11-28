@@ -1,0 +1,135 @@
+// One persistent media element; no microphone or runtime synthesis service is used.
+export function chooseChineseVoice(voices) {
+  return voices.filter(voice => /^zh(?:[-_]|$)|^cmn(?:[-_]|$)/i.test(voice.lang || ''))
+    .sort((a, b) => voiceScore(b) - voiceScore(a))[0] || null;
+}
+
+function voiceScore(voice) {
+  return (/^(zh[-_]CN|cmn[-_]Hans[-_]CN)$/i.test(voice.lang) ? 50 : 0)
+    + (/natural|enhanced|premium|xiaoxiao|xiaoyi|ting.?ting|siri|自然|增强/i.test(voice.name) ? 20 : 0)
+    + (voice.localService ? 5 : 0);
+}
+
+export function createNarrator({ element, manifest, onState = () => {},
+  synth = globalThis.speechSynthesis, Utterance = globalThis.SpeechSynthesisUtterance,
+  setTimer = setTimeout, clearTimer = clearTimeout,
+}) {
+  let sequence = 0;
+  let timer;
+  let utterance = null;
+  let lastRequest = null;
+  let voices = [];
+  let currentState = { state: 'idle', source: null, message: '' };
+  const clips = manifest.clips || {};
+  const refreshVoices = () => {
+    try { voices = synth?.getVoices() || []; } catch { voices = []; }
+  };
+  refreshVoices();
+  synth?.addEventListener?.('voiceschanged', () => { refreshVoices(); onState({ ...currentState, capabilitiesChanged: true }); });
+
+  function emit(state, source = null, message = '') {
+    currentState = { state, source, message };
+    onState(currentState);
+  }
+  function detachMediaEvents() {
+    element.onplaying = element.onended = element.onerror = element.onwaiting = element.onpause = null;
+  }
+  function stop() {
+    sequence += 1;
+    clearTimer(timer);
+    detachMediaEvents();
+    element.pause();
+    // Clearing src also prevents the native player from replaying a previous answer.
+    if (element.getAttribute('src')) { element.removeAttribute('src'); element.load(); }
+    if (utterance || synth?.speaking || synth?.pending) { try { synth?.cancel(); } catch { /* Device engine unavailable. */ } }
+    utterance = null;
+    lastRequest = null;
+    emit('idle');
+  }
+  function fail(token, state, source, message) {
+    if (token !== sequence) return;
+    clearTimer(timer);
+    detachMediaEvents();
+    element.pause();
+    if (utterance) { const previous = utterance; utterance = null; previous.onstart = previous.onend = previous.onerror = null; try { synth?.cancel(); } catch { /* Report below. */ } }
+    emit(state, source, message);
+  }
+  function mediaFailure(token, error) {
+    if (token !== sequence) return;
+    if (error?.name === 'AbortError') return;
+    if (error?.name === 'NotAllowedError') {
+      fail(token, 'blocked', 'recording', '浏览器还没有允许声音，点“再试一次”播放。');
+    } else if (error?.name === 'NotSupportedError' || element.error?.code === 3 || element.error?.code === 4) {
+      fail(token, 'error', 'recording', '这段声音暂时没有加载好，点“再试一次”。');
+    } else {
+      fail(token, 'error', 'recording', '声音加载中断了，检查网络后再试一次。');
+    }
+  }
+  function speak(text, { slow = false, device = false } = {}) {
+    stop();
+    const request = { text: String(text), slow, device };
+    lastRequest = request;
+    const token = sequence;
+    const clip = clips[request.text];
+    // Only accept the same-origin, content-addressed paths produced by our build.
+    if (!device && typeof clip === 'string' && /^assets\/voice\/[a-zA-Z0-9_-]+\.mp3$/.test(clip)) {
+      emit('loading', 'recording', '声音正在准备…');
+      element.src = clip;
+      element.muted = false;
+      element.volume = 1;
+      element.playbackRate = slow ? 0.88 : 1;
+      element.preservesPitch = true;
+      element.onplaying = () => { if (token === sequence) { clearTimer(timer); emit('playing', 'recording', '正在播放'); } };
+      element.onwaiting = () => {
+        if (token !== sequence) return;
+        emit('loading', 'recording', '声音正在准备…');
+        clearTimer(timer);
+        timer = setTimer(() => fail(token, 'error', 'recording', '声音加载得有点慢，检查网络后再试一次。'), 12000);
+      };
+      element.onended = () => { if (token === sequence) { clearTimer(timer); emit('idle', 'recording'); } };
+      element.onpause = () => { if (token === sequence) { clearTimer(timer); emit('idle', 'recording'); } };
+      element.onerror = () => mediaFailure(token);
+      timer = setTimer(() => fail(token, 'error', 'recording', '声音还没有播放出来，点“再试一次”。'), 12000);
+      // Deliberately no await/fetch/timer before play(): preserve the original tap.
+      try { const result = element.play(); result?.catch(error => mediaFailure(token, error)); }
+      catch (error) { mediaFailure(token, error); }
+      return;
+    }
+
+    refreshVoices();
+    const voice = chooseChineseVoice(voices);
+    if (!synth || !Utterance || !voice) {
+      fail(token, 'unavailable', 'device', '这台设备暂时没有可用的中文朗读。可以在“声音设置”里查看。');
+      return;
+    }
+    emit('loading', 'device', '声音正在准备…');
+    const spoken = new Utterance(request.text);
+    utterance = spoken;
+    spoken.lang = voice.lang || 'zh-CN';
+    spoken.voice = voice;
+    spoken.rate = slow ? 0.82 : 0.97;
+    spoken.pitch = 1;
+    spoken.volume = 1;
+    spoken.onstart = () => { if (token === sequence) { clearTimer(timer); emit('playing', 'device', '正在朗读'); } };
+    spoken.onend = () => { if (token === sequence) { clearTimer(timer); utterance = null; emit('idle', 'device'); } };
+    spoken.onerror = event => {
+      if (token !== sequence) return;
+      if (['canceled', 'interrupted'].includes(event.error)) {
+        clearTimer(timer); utterance = null; emit('idle', 'device'); return;
+      }
+      const unavailable = ['language-unavailable', 'voice-unavailable', 'synthesis-unavailable'].includes(event.error);
+      fail(token, unavailable ? 'unavailable' : 'error', 'device', unavailable
+        ? '手机的中文朗读暂时不可用，可以在“声音设置”里查看。'
+        : event.error === 'not-allowed' ? '点“再试一次”，让浏览器播放声音。' : '这次没有读出声音，点“再试一次”。');
+    };
+    timer = setTimer(() => fail(token, 'unavailable', 'device', '手机没有启动朗读，可以在“声音设置”里查看。'), 5000);
+    try { if (synth.paused) synth.resume(); synth.speak(spoken); }
+    catch { fail(token, 'unavailable', 'device', '手机的中文朗读暂时不可用，可以在“声音设置”里查看。'); }
+  }
+  function info() {
+    refreshVoices();
+    return { recordings: Object.keys(clips).length, provider: manifest.provider, voiceName: manifest.voiceName,
+      deviceVoice: chooseChineseVoice(voices)?.name || null, status: currentState.state };
+  }
+  return { speak, stop, info, retry() { if (lastRequest) speak(lastRequest.text, lastRequest); } };
+}

@@ -1,0 +1,55 @@
+name: Cat Owl Doubao Voice
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: cat-owl-voice
+  cancel-in-progress: false
+
+jobs:
+  generate-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out current game
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Verify generator
+        run: node --test scripts/test-cat-owl-voice.mjs
+
+      - name: Generate Doubao story narration
+        env:
+          DOUBAO_TTS_API_KEY: ${{ secrets.DOUBAO_TTS_API_KEY }}
+        run: node scripts/generate-cat-owl-voice.mjs --root public/play/cat-owl --write
+
+      - name: Save completed audio
+        id: commit
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add public/play/cat-owl/voice-manifest.js public/play/cat-owl/assets/voice/
+          if git diff --cached --quiet; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            git commit -m 'feat(cat-owl): publish Doubao story narration'
+            git push origin HEAD:main
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy through existing Cloudflare pipeline
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref main

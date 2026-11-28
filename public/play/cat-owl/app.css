@@ -12,3 +12,42 @@
 body{min-width:280px}
 @media(max-width:600px){.friend-card{min-width:0}.part-choice{overflow:hidden}.part-choice .animal{width:68px;height:54px}.stage-footnote{bottom:5px}.animal-stage:not(.mixer-stage) .animal{height:224px;margin-bottom:15px}}
 @media(max-width:360px){.animal-stage:not(.mixer-stage) .animal{height:202px}.progress-track{width:64px}.topline{gap:7px}.mode-tabs button{padding:9px 8px}.progress-text{font-size:.8125rem}}
+/* Guess first; ask for a visual clue, then for answer choices when needed. */
+.progressive-question[data-quiz-stage="guess"]{justify-content:center}
+.progressive-question .question-instruction{font-size:1rem}
+.guess-actions{display:flex;flex-direction:column;gap:14px;margin-top:28px}
+.guess-actions .primary-button,.guess-actions .secondary-button{width:100%;min-height:56px;font-size:1rem;line-height:1.5;padding:14px 18px}
+.guess-actions .secondary-button{box-shadow:none;background:#f5f8ef;border-color:#d6e3ce}
+.observation-hint{margin-top:20px;padding:12px 16px 16px;border:1px solid #e0e7cc;border-radius:18px;background:#f4f6e9}
+.hint-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+.hint-heading>span{display:flex;align-items:center;gap:7px;color:#607b4f;font-size:.9375rem;font-weight:750}
+.hint-heading>span svg{width:20px;height:20px}
+.hint-heading .icon-button{width:44px;height:44px;background:#fffdf6;border-color:#e1e6d4}
+.observation-hint p{font-size:1rem;line-height:1.75;color:#536c54}
+.observation-hint p:focus,.revealed-name:focus{outline:none}
+.progressive-question .choices{margin-top:18px}
+.progressive-question[data-quiz-stage="choices"] .guess-actions{margin-top:18px}
+.progressive-question .feedback{font-size:1rem;min-height:0}
+.answer-reveal{margin-top:22px;padding:18px 20px 20px;border-radius:22px;background:#edf5e8;border:1px solid #dae9d3}
+.answer-reveal .feedback-title{display:flex;align-items:center;gap:7px;color:#3b7950;font-size:1rem;font-weight:750}
+.answer-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:9px}
+.revealed-name{min-width:0;font-size:clamp(1.55rem,3vw,2.2rem);font-weight:850;line-height:1.5;overflow-wrap:anywhere;color:#245d3e}
+.answer-heading .icon-button{width:44px;height:44px;background:#fffefa;border-color:#d4e5cd}
+.answer-reveal .name-parts{font-size:1rem;margin-top:12px}
+.answer-reveal .explanation{margin-top:14px;font-size:1rem;line-height:1.75;color:#59705b}
+@media(max-width:600px){.guess-actions{margin-top:22px;gap:12px}.guess-actions .primary-button,.guess-actions .secondary-button{min-height:54px;font-size:1rem;padding:13px 14px}.observation-hint{padding:10px 14px 14px;margin-top:18px}.answer-reveal{padding:16px;margin-top:18px}.answer-heading{gap:8px}.answer-reveal .name-parts{gap:5px}.answer-reveal .name-parts span{padding:5px 7px}.progressive-question .question-instruction,.progressive-question .feedback,.observation-hint p,.answer-reveal .explanation{font-size:1rem}}
+/* Sound feedback stays outside the question so it never exposes an answer. */
+.audio-notice[hidden],button[hidden]{display:none!important}
+.audio-notice{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(520px,calc(100% - 24px));padding:15px 18px;background:#f9f8ed;color:#345b47;border:2px solid #bad3bb;border-radius:20px;box-shadow:0 12px 40px #153a332b;z-index:90}
+.audio-notice p{font-size:1rem;line-height:1.6}
+.audio-notice-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
+.audio-notice-actions button{min-height:44px;padding:8px 14px;border-radius:12px;background:#e0eedd;color:#285d3b;font-size:.9rem}
+.audio-notice-actions button:first-child{background:#f3cd64;color:#493b17;font-weight:750}
+.voice-settings{margin-top:20px;border:1px solid #dce6d5;border-radius:18px;background:#f2f6ea;padding:16px}
+.voice-settings h3{font-size:1rem;margin-bottom:8px}
+.voice-settings>p{font-size:.875rem;line-height:1.7}
+.voice-test-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center}
+.voice-test-actions .secondary-button{font-size:.9rem;min-height:46px;padding:10px 18px}
+.voice-settings audio{display:block;width:100%;max-width:100%;margin-top:14px;height:48px}
+.icon-button.is-speaking{outline:3px solid #a9d8b9;outline-offset:2px}
+.icon-button.is-loading{opacity:.62}
