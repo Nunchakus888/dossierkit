@@ -21,12 +21,12 @@ const requestedRoot = args.length ? resolve(args[1]) : fileURLToPath(new URL('..
 const gameRoot = [requestedRoot, join(requestedRoot, 'dist'), join(requestedRoot, 'public/play/cat-owl')]
   .find(candidate => existsSync(join(candidate, 'app.js')) && existsSync(join(candidate, 'game-data.js')));
 if (!gameRoot) throw new Error('Cannot find app.js and game-data.js under the requested root, dist, or public/play/cat-owl.');
-const [animals, data, voice, manifest, english, englishManifest, nested] = await Promise.all(
-  ['animals.js', 'game-data.js', 'voice-lines.js', 'voice-manifest.js', 'english-data.js', 'english-voice-manifest.js', 'nested-mix.js'].map(file => import(pathToFileURL(join(gameRoot, file)).href)),
+const [animals, data, voice, manifest, english, englishManifest, nested, personalizationModule] = await Promise.all(
+  ['animals.js', 'game-data.js', 'voice-lines.js', 'voice-manifest.js', 'english-data.js', 'english-voice-manifest.js', 'nested-mix.js', 'personalization.js'].map(file => import(pathToFileURL(join(gameRoot, file)).href)),
 );
 const { animalSVG } = animals;
 const { ANIMALS, LESSONS, BONUS, makeName, explainMix } = data;
-const { SPEECH, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech } = voice;
+const { SPEECH, RECORDED_GREETINGS, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech } = voice;
 const { VOICE_MANIFEST } = manifest;
 const { ENGLISH_WORDS, englishSpeechLines } = english;
 const { ENGLISH_VOICE_MANIFEST } = englishManifest;
@@ -42,31 +42,43 @@ const elements = new Map();
 const spoken = [];
 const saved = [];
 const prepared = [];
+const historyChanges = [];
+const pageLocation = new URL('https://sunionpeaks.pages.dev/play/cat-owl/');
 let playbackState;
 function element(selector) {
   if (!elements.has(selector)) elements.set(selector, {
-    innerHTML: '', textContent: '', hidden: false, open: false, title: '',
+    innerHTML: '', textContent: '', hidden: false, open: false, title: '', value: '', checked: false,
+    attributes: new Map(),
     listeners: {}, classList: { add() {}, remove() {}, toggle() {} },
     addEventListener(name, handler) { this.listeners[name] = handler; },
-    setAttribute() {}, focus() {}, showModal() { this.open = true; },
+    setAttribute(name, value) { this.attributes.set(name, String(value)); },
+    getAttribute(name) { return this.attributes.get(name) ?? null; },
+    removeAttribute(name) { this.attributes.delete(name); },
+    focus() {}, select() {}, showModal() { this.open = true; },
     close() { this.open = false; },
   });
   return elements.get(selector);
 }
 const context = vm.createContext({
-  ANIMALS, LESSONS, BONUS, animalSVG, makeName, explainMix, SPEECH, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech, VOICE_MANIFEST, ENGLISH_WORDS, englishSpeechLines, ENGLISH_VOICE_MANIFEST, ...nested,
+  ANIMALS, LESSONS, BONUS, animalSVG, makeName, explainMix, SPEECH, RECORDED_GREETINGS, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech, VOICE_MANIFEST, ENGLISH_WORDS, englishSpeechLines, ENGLISH_VOICE_MANIFEST, ...nested, ...personalizationModule,
   createNarrator: ({ onState }) => { playbackState = onState; return {
     stop() {}, retry() {}, prepare(lines) { prepared.push([...lines]); return Promise.resolve(); }, speak(text, options) { spoken.push({ text, options }); },
     info: () => ({ recordings: 1, voiceName: 'Test voice', deviceVoice: null }),
   }; },
-  document: { querySelector: element, activeElement: null, addEventListener() {}, hidden: false },
+  document: { querySelector: element, activeElement: null, addEventListener() {}, hidden: false, title: '' },
   localStorage: { getItem: () => '{}', setItem(key, value) { saved.push({ key, value }); } },
-  window: { matchMedia: () => ({ matches: true }), scrollTo() {}, addEventListener() {} },
+  window: {
+    location: pageLocation,
+    history: { replaceState(state, title, url) { historyChanges.push({ state, title, url }); pageLocation.href = new URL(url, pageLocation).href; } },
+    matchMedia: () => ({ matches: true }), scrollTo() {}, addEventListener() {},
+  },
+  navigator: { clipboard: { writeText: async () => {} } },
+  URL, URLSearchParams,
   setTimeout: () => 1, clearTimeout() {}, console,
 });
 const source = await readFile(join(gameRoot, 'app.js'), 'utf8');
-vm.runInContext(source.replace(/^import .+;\s*$/gm, '') + '\n globalThis.TEST = { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH, englishHTML, englishTestHTML, englishDoneHTML, setNestedTree, nestedPool };', context);
-const { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH, englishHTML, englishTestHTML, englishDoneHTML, setNestedTree, nestedPool } = context.TEST;
+vm.runInContext(source.replace(/^import .+;\s*$/gm, '') + '\n globalThis.TEST = { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH, englishHTML, englishTestHTML, englishDoneHTML, setNestedTree, nestedPool, greetingRequest, applyPersonalization };', context);
+const { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnswer, QUIZ_SPEECH, englishHTML, englishTestHTML, englishDoneHTML, setNestedTree, nestedPool, greetingRequest, applyPersonalization } = context.TEST;
 const click = (action, extra = {}) => elements.get('#app').listeners.click({ target: { closest: () => ({ disabled: false, dataset: { action, ...extra } }) } });
 const count = (html, action) => [...html.matchAll(new RegExp(`data-action="${action}"`, 'g'))].length;
 const noReveal = html => { assert.equal(count(html, 'reveal'), 0); assert.ok(!html.includes('class="answer-reveal"')); assert.equal(count(html, 'next'), 0); };
@@ -195,7 +207,8 @@ completeAnswer(null);
 assert.equal(state.answered, false);
 checks++;
 
-assert.ok(homeHTML().includes('米奇<em>猜猜猜</em>'));
+assert.ok(homeHTML().includes('<span class="player-title">动物</span><em>猜猜猜</em>'));
+assert.ok(!homeHTML().includes('米奇'));
 for (const head of Object.keys(ANIMALS)) for (const body of Object.keys(ANIMALS)) {
   state.mode = 'mix'; state.head = head; state.body = body;
   const html = mixHTML();
@@ -700,3 +713,139 @@ click('mix-style', { style: 'nested' });
 assert.equal(state.nestTree, lastNestedTree, 'switching mixer styles preserves the current nested work');
 assert.equal(lessonState(), progressBeforeNesting);
 console.log('Nested mixer passed: independent default 2-layer game, no answer in initial/hint/picker, requested choices, retry/reveal, highlight-only source taps, random/swap/manual/promote resets, accurate single head/body, undo, forged-action limits at 5 layers/33 characters, and recorded-only audio.');
+
+// Identity changes affect copy and the three personal greetings, never a quiz
+// answer, a source animal's name, or the browser's saved progress identity.
+const { readPersonalization } = personalizationModule;
+const greetingKeys = ['welcome', 'test', 'finish'];
+for (const key of greetingKeys) {
+  assert.ok(!SPEECH[key].includes('米奇'), `${key} has a generic base recording`);
+  assert.ok(Object.hasOwn(VOICE_MANIFEST.clips, SPEECH[key]), `${key} has a prepared generic clip`);
+  const genericRequest = greetingRequest(SPEECH[key], readPersonalization(''));
+  assert.equal(genericRequest.text, SPEECH[key]);
+  assert.notEqual(genericRequest.options?.device, true);
+
+  const knownRequest = greetingRequest(SPEECH[key], readPersonalization('?name=米奇'));
+  assert.equal(knownRequest.text, RECORDED_GREETINGS['米奇'][key]);
+  assert.ok(Object.hasOwn(VOICE_MANIFEST.clips, knownRequest.text));
+  assert.notEqual(knownRequest.options?.device, true);
+
+  const customRequest = greetingRequest(SPEECH[key], readPersonalization('?name=小米'));
+  assert.equal(customRequest.text, SPEECH[key], 'unknown names keep natural recorded instructions by default');
+  assert.ok(!customRequest.text.includes('米奇'));
+  assert.notEqual(customRequest.options?.device, true);
+
+  const personalRequest = greetingRequest(SPEECH[key], readPersonalization('?name=长安&say=常安&voice=personal'));
+  assert.equal(personalRequest.text, `常安，${SPEECH[key]}`);
+  assert.equal(personalRequest.options.device, true);
+  assert.equal(personalRequest.options.fallbackText, SPEECH[key]);
+
+  const changedReading = greetingRequest(SPEECH[key], readPersonalization('?name=米奇&say=小米&voice=personal'));
+  assert.equal(changedReading.text, `小米，${SPEECH[key]}`);
+  assert.equal(changedReading.options.fallbackText, SPEECH[key]);
+  assert.notEqual(changedReading.text, RECORDED_GREETINGS['米奇'][key]);
+}
+const ordinaryLine = LESSONS[4].speech;
+const ordinaryRequest = greetingRequest(ordinaryLine, readPersonalization('?name=小米&voice=personal'));
+assert.equal(ordinaryRequest.text, ordinaryLine, 'question and answer recordings are never personalized');
+assert.notEqual(ordinaryRequest.options?.device, true);
+
+state.mode = 'quiz'; state.round = 4; state.completed = 4; state.englishUnlocked = false; resetRound();
+click('hint');
+const questionBeforeNameChange = lessonState();
+const savesBeforeNameChange = saved.length;
+const speechBeforeNameChange = spoken.length;
+applyPersonalization(readPersonalization('?name=小米'));
+assert.equal(lessonState(), questionBeforeNameChange);
+noAnswers(quizHTML());
+assert.equal(saved.length, savesBeforeNameChange, 'changing a name does not write progress or store identity');
+assert.equal(spoken.length, speechBeforeNameChange, 'changing a name does not start narration');
+assert.ok(context.document.title.includes('小米猜猜猜'));
+assert.equal(element('#brand-title').textContent, '小米猜猜猜');
+assert.equal(element('#brand-subtitle').textContent, '小米的专属小游戏');
+assert.ok(element('#help-intro').textContent.includes('让小米自由说出'));
+for (const selector of ['meta[name="application-name"]', 'meta[name="apple-mobile-web-app-title"]', 'meta[property="og:title"]']) {
+  assert.equal(element(selector).getAttribute('content'), '小米猜猜猜');
+}
+for (const selector of ['meta[name="description"]', 'meta[property="og:description"]']) {
+  assert.ok(element(selector).getAttribute('content').includes('小米的专属小游戏'));
+}
+assert.ok(homeHTML().includes('<span class="player-title">小米</span><em>猜猜猜</em>'));
+assert.ok(finishHTML().includes('小米，你完成了'));
+assert.ok(englishDoneHTML().includes('小米，读给家人听吧'));
+assert.ok(!homeHTML().includes('米奇'));
+assert.equal(pageLocation.searchParams.get('name'), '小米');
+
+// Name speech always resolves the current URL profile after a mid-game edit.
+element('#voice-test').listeners.click();
+assert.equal(spoken.at(-1).text, SPEECH.test);
+applyPersonalization(readPersonalization('?name=长安&say=常安&voice=personal'));
+element('#voice-test').listeners.click();
+assert.equal(spoken.at(-1).text, `常安，${SPEECH.test}`);
+assert.equal(spoken.at(-1).options.device, true);
+assert.equal(spoken.at(-1).options.fallbackText, SPEECH.test);
+assert.ok(homeHTML().includes('长安'));
+assert.ok(!homeHTML().includes('常安'), 'pronunciation override never replaces the displayed name');
+assert.equal(pageLocation.searchParams.get('say'), '常安');
+assert.equal(pageLocation.searchParams.get('voice'), 'personal');
+
+// The adult-facing form and its voice preview read current inputs, including an
+// unsaved pronunciation override. Invalid input cannot replace the active name.
+const submitPlayerForm = () => element('#player-form').listeners.submit({ preventDefault() {} });
+element('#player-name').value = ' 小乐 ';
+element('#player-say').value = '小月';
+element('#player-personal-voice').checked = true;
+element('#player-voice-preview').listeners.click();
+assert.equal(spoken.at(-1).text, `小月，${SPEECH.test}`);
+assert.equal(spoken.at(-1).options.fallbackText, SPEECH.test);
+assert.equal(pageLocation.searchParams.get('name'), '长安', 'preview does not apply an unsaved name');
+submitPlayerForm();
+assert.equal(pageLocation.searchParams.get('name'), '小乐');
+assert.equal(pageLocation.searchParams.get('say'), '小月');
+assert.equal(element('#player-name').value, '小乐');
+assert.equal(element('#player-say').value, '小月');
+assert.equal(element('#player-personal-voice').checked, true);
+assert.equal(element('#player-pronunciation').hidden, false);
+assert.equal(lessonState(), questionBeforeNameChange);
+const validLink = pageLocation.href;
+element('#player-name').value = '<script>';
+submitPlayerForm();
+assert.equal(pageLocation.href, validLink);
+assert.equal(element('#player-name').getAttribute('aria-invalid'), 'true');
+assert.ok(element('#player-form-error').textContent.length > 0);
+element('#player-name').value = '小乐';
+element('#player-say').value = '<script>';
+submitPlayerForm();
+assert.equal(pageLocation.href, validLink);
+assert.equal(element('#player-say').getAttribute('aria-invalid'), 'true');
+
+element('#player-generic').listeners.click();
+assert.equal(lessonState(), questionBeforeNameChange, 'returning to generic preserves the unfinished question');
+noAnswers(quizHTML());
+assert.ok(context.document.title.includes('动物猜猜猜'));
+assert.equal(element('#brand-title').textContent, '动物猜猜猜');
+assert.ok(element('#help-intro').textContent.includes('让小朋友自由说出'));
+assert.equal(element('#player-name').value, '');
+assert.equal(element('#player-say').value, '');
+assert.equal(element('#player-personal-voice').checked, false);
+assert.equal(element('#player-personal-voice').disabled, true);
+assert.equal(element('#player-pronunciation').hidden, true);
+for (const html of [homeHTML(), finishHTML(), englishDoneHTML()]) {
+  assert.ok(!html.includes('米奇'));
+  assert.ok(!html.includes('小米'));
+  assert.ok(!html.includes('长安'));
+  assert.ok(!html.includes('常安'));
+  assert.ok(!html.includes('小乐'));
+  assert.ok(!html.includes('小月'));
+}
+for (const key of ['name', 'say', 'voice']) assert.equal(pageLocation.searchParams.has(key), false);
+element('#voice-test').listeners.click();
+assert.equal(spoken.at(-1).text, SPEECH.test, 'generic mode cannot retain an earlier personalized greeting');
+assert.notEqual(spoken.at(-1).options?.device, true);
+assert.equal(saved.length, savesBeforeNameChange);
+for (const entry of saved) {
+  const value = JSON.parse(entry.value);
+  for (const key of ['name', 'spokenName', 'voiceMode', 'personalization']) assert.equal(Object.hasOwn(value, key), false);
+}
+assert.ok(historyChanges.length >= 3);
+console.log('Personalization passed: unnamed defaults, current-name branding, exact recorded greeting matching, opt-in dynamic name and pronunciation fallback, generic reset without identity leakage, and no changes to quiz progress or reveal state.');

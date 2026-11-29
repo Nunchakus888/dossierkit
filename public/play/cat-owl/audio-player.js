@@ -212,9 +212,9 @@ export function createNarrator({ element, manifest, onState = () => {},
       fail(token, 'error', 'recording', '声音加载中断了，检查网络后再试一次。');
     }
   }
-  function speak(text, { slow = false, device = false, lang = 'zh-CN' } = {}) {
+  function speak(text, { slow = false, device = false, lang = 'zh-CN', fallbackText = '' } = {}) {
     stop();
-    const request = { text: String(text), slow, device, lang: String(lang || 'zh-CN').replace(/_/g, '-') };
+    const request = { text: String(text), slow, device, lang: String(lang || 'zh-CN').replace(/_/g, '-'), fallbackText: String(fallbackText || '') };
     lastRequest = request;
     const token = sequence;
     const clip = clipPath(request.text);
@@ -247,38 +247,61 @@ export function createNarrator({ element, manifest, onState = () => {},
       return;
     }
 
+    // Only an explicitly requested device greeting may fall back to a known
+    // recording. A failed recording never silently switches to device speech.
+    const fallback = request.device && clipPath(request.fallbackText) ? request.fallbackText : null;
+    let deviceSettled = false;
+    function failDevice(state, message) {
+      if (token !== sequence || deviceSettled) return;
+      deviceSettled = true;
+      if (fallback) {
+        // speak() cancels the old utterance and invalidates its callbacks. With
+        // no voice, this stays in the original tap; an async browser denial is
+        // handled by the recording's normal retry control.
+        speak(fallback, { slow: request.slow, lang: request.lang });
+      } else fail(token, state, 'device', message);
+    }
     refreshVoices();
     const isEnglish = /^en(?:-|$)/i.test(request.lang);
     const isChinese = /^(?:zh|cmn)(?:-|$)/i.test(request.lang);
     const languageName = isEnglish ? '英语' : isChinese ? '中文' : '所选语言';
     const voice = isEnglish ? chooseEnglishVoice(voices) : isChinese ? chooseChineseVoice(voices) : null;
     if (!synth || !Utterance || !voice) {
-      fail(token, 'unavailable', 'device', `这台设备暂时没有可用的${languageName}朗读。可以在“声音设置”里查看。`);
+      failDevice('unavailable', `这台设备暂时没有可用的${languageName}朗读。可以在“声音设置”里查看。`);
       return;
     }
     emit('loading', 'device', '声音正在准备…');
-    const spoken = new Utterance(isChinese ? deviceSpeechText(request.text) : request.text);
+    let spoken;
+    try { spoken = new Utterance(isChinese ? deviceSpeechText(request.text) : request.text); }
+    catch { failDevice('unavailable', `手机的${languageName}朗读暂时不可用，可以在“声音设置”里查看。`); return; }
     utterance = spoken;
     spoken.lang = voice.lang || request.lang;
     spoken.voice = voice;
     spoken.rate = slow ? 0.9 : 0.97;
     spoken.pitch = 1;
     spoken.volume = 1;
-    spoken.onstart = () => { if (token === sequence) { clearTimer(timer); emit('playing', 'device', '正在朗读'); } };
-    spoken.onend = () => { if (token === sequence) { clearTimer(timer); utterance = null; emit('idle', 'device'); } };
+    spoken.onstart = () => {
+      if (token !== sequence || deviceSettled) return;
+      clearTimer(timer);
+      // Personalized greetings are short. A broken device engine must not
+      // leave them indefinitely busy after reporting that it has started.
+      if (fallback) timer = setTimer(() => failDevice('unavailable', '手机朗读中断了。'), 15000);
+      emit('playing', 'device', '正在朗读');
+    };
+    spoken.onend = () => { if (token === sequence && !deviceSettled) { deviceSettled = true; clearTimer(timer); utterance = null; emit('idle', 'device'); } };
     spoken.onerror = event => {
-      if (token !== sequence) return;
+      if (token !== sequence || deviceSettled) return;
       if (['canceled', 'interrupted'].includes(event.error)) {
-        clearTimer(timer); utterance = null; emit('idle', 'device'); return;
+        deviceSettled = true; clearTimer(timer); utterance = null; emit('idle', 'device'); return;
       }
       const unavailable = ['language-unavailable', 'voice-unavailable', 'synthesis-unavailable'].includes(event.error);
-      fail(token, unavailable ? 'unavailable' : 'error', 'device', unavailable
+      failDevice(unavailable ? 'unavailable' : 'error', unavailable
         ? `手机的${languageName}朗读暂时不可用，可以在“声音设置”里查看。`
         : event.error === 'not-allowed' ? '点“再试一次”，让浏览器播放声音。' : '这次没有读出声音，点“再试一次”。');
     };
-    timer = setTimer(() => fail(token, 'unavailable', 'device', '手机没有启动朗读，可以在“声音设置”里查看。'), 5000);
+    timer = setTimer(() => failDevice('unavailable', '手机没有启动朗读，可以在“声音设置”里查看。'), fallback ? 1500 : 5000);
     try { if (synth.paused) synth.resume(); synth.speak(spoken); }
-    catch { fail(token, 'unavailable', 'device', `手机的${languageName}朗读暂时不可用，可以在“声音设置”里查看。`); }
+    catch { failDevice('unavailable', `手机的${languageName}朗读暂时不可用，可以在“声音设置”里查看。`); }
   }
   function info() {
     refreshVoices();

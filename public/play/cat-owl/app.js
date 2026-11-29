@@ -1,21 +1,25 @@
 import { animalSVG } from './animals.js?v=7';
 import { ANIMALS, LESSONS, BONUS, makeName, explainMix } from './game-data.js?v=4';
-import { SPEECH, QUIZ_SPEECH, bonusSpeech } from './voice-lines.js?v=4';
-import { VOICE_MANIFEST } from './voice-manifest.js?v=4';
-import { createNarrator } from './audio-player.js?v=5';
+import { SPEECH, QUIZ_SPEECH, RECORDED_GREETINGS, bonusSpeech } from './voice-lines.js?v=8';
+import { VOICE_MANIFEST } from './voice-manifest.js?v=8';
+import { createNarrator } from './audio-player.js?v=8';
 import { ENGLISH_WORDS, englishSpeechLines } from './english-data.js?v=5';
 import { ENGLISH_VOICE_MANIFEST } from './english-voice-manifest.js?v=5';
 import { MAX_NESTING, MAX_NAME_LENGTH, compose, compositionIssue, randomComposition, nestedChoices, starterSources } from './nested-mix.js?v=6';
+import { MAX_PLAYER_NAME_LENGTH, normalizePlayerName, readPersonalization, buildPersonalizationURL, personalizationCopy } from './personalization.js?v=8';
 
 const $ = (selector) => document.querySelector(selector);
 const app = $('#app');
 const STORAGE_KEY = 'little-head-swap.v1';
 const ids = Object.keys(ANIMALS);
+let personalization = readPersonalization(window.location?.search || '');
+let playerCopy = personalizationCopy(personalization);
 const icons = {
   sound: '<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
   mute: '<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="m16 9 5 6m0-6-5 6"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.2 1.8c-1.2.8-1.7 1.1-1.7 2.7"/><path d="M12 17h.01"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
   star: '<path d="m12 3 2.8 5.7 6.3.9-4.5 4.4 1 6.2-5.6-3-5.6 3 1-6.2L3 9.6l6.2-.9L12 3Z"/>',
   sparkle: '<path d="m12 3 2.6 6.4L21 12l-6.4 2.6L12 21l-2.6-6.4L3 12l6.4-2.6L12 3ZM19 2v4m-2-2h4"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
@@ -65,10 +69,32 @@ function announceMix() {
   const isWordplayOwl = state.head === 'cat' && state.body === 'eagle';
   say(isWordplayOwl ? explainMix(state.head, state.body) : makeName(state.head, state.body, { literal: state.literal }));
 }
+function greetingRequest(text, profile = personalization) {
+  const cue = ['welcome', 'test', 'finish'].find(key => SPEECH[key] === text);
+  if (!cue || !profile.name) return { text, options: {} };
+  const recorded = profile.spokenName === profile.name && RECORDED_GREETINGS[profile.name]?.[cue];
+  if (recorded && Object.prototype.hasOwnProperty.call(VOICE_MANIFEST.clips, recorded)) {
+    return { text: recorded, options: {} };
+  }
+  if (profile.voiceMode === 'personal') {
+    return { text: `${profile.spokenName}，${text}`, options: { device: true, fallbackText: text } };
+  }
+  return { text, options: {} };
+}
+function prepareSpeech(lines) {
+  // Custom names never cause a synthesis request during preload. The generic
+  // recording is ready if an explicitly selected device voice cannot start.
+  const recordings = lines.map(text => {
+    const request = greetingRequest(text);
+    return request.options.fallbackText || request.text;
+  });
+  void narrator.prepare(recordings);
+}
 function say(text, { force = false, slow = false } = {}) {
   englishListenRequest = null;
   if (!force && !state.sound) { stopSpeech(); return; }
-  narrator.speak(text, { slow });
+  const request = greetingRequest(text);
+  narrator.speak(request.text, { slow, ...request.options });
 }
 function sayEnglish(text, { listeningQuestion = false } = {}) {
   if (!listeningQuestion) englishListenRequest = null;
@@ -106,6 +132,68 @@ function updateHeader() {
   soundButton.setAttribute('aria-label', state.sound ? '关闭自动语音' : '开启语音');
   soundButton.title = state.sound ? '关闭自动语音' : '开启语音';
 }
+function updateIdentity() {
+  document.title = `${playerCopy.title} · ${personalization.name ? playerCopy.subtitle : '看图猜名字'}`;
+  $('#brand-title').textContent = playerCopy.title;
+  $('#brand-subtitle').textContent = playerCopy.subtitle;
+  $('#help-intro').textContent = `每一轮先看图、听题，让${personalization.name || '小朋友'}自由说出想到的名字。准备好了，点“我猜好了，选一选”，从三个名字里选一个；选对后一起听讲解。`;
+  const description = `${personalization.name ? playerCopy.subtitle : '给每一个好奇的小朋友的动物小游戏'}。和猫、猫头鹰一起，听一听、猜一猜、自由拼，玩有趣的名字魔法。`;
+  for (const selector of ['meta[name="description"]', 'meta[property="og:description"]']) $(selector)?.setAttribute('content', description);
+  for (const selector of ['meta[name="application-name"]', 'meta[name="apple-mobile-web-app-title"]', 'meta[property="og:title"]']) $(selector)?.setAttribute('content', playerCopy.title);
+}
+function updatePlayerForm() {
+  const hasName = Boolean(normalizePlayerName($('#player-name').value));
+  $('#player-personal-voice').disabled = !hasName;
+  $('#player-pronunciation').hidden = !hasName || !$('#player-personal-voice').checked;
+  $('#player-form-error').textContent = '';
+  $('#player-name').removeAttribute('aria-invalid');
+  $('#player-say').removeAttribute('aria-invalid');
+}
+function syncPlayerForm() {
+  $('#player-name').value = personalization.name;
+  $('#player-say').value = personalization.spokenName !== personalization.name ? personalization.spokenName : '';
+  $('#player-personal-voice').checked = personalization.voiceMode === 'personal';
+  $('#player-link').value = buildPersonalizationURL(window.location.href, personalization);
+  updatePlayerForm();
+}
+function currentProfileForm() {
+  const nameInput = $('#player-name');
+  const sayInput = $('#player-say');
+  const name = normalizePlayerName(nameInput.value);
+  const useDevice = Boolean(name && $('#player-personal-voice').checked);
+  const spokenName = useDevice ? normalizePlayerName(sayInput.value) || name : name;
+  let invalid;
+  if (nameInput.value.trim() && !name) invalid = nameInput;
+  else if (useDevice && sayInput.value.trim() && !normalizePlayerName(sayInput.value)) invalid = sayInput;
+  if (invalid) {
+    $('#player-form-error').textContent = `请填写 ${MAX_PLAYER_NAME_LENGTH} 个字以内的名字，可以用中英文、数字、空格或间隔符。`;
+    invalid.setAttribute('aria-invalid', 'true'); invalid.focus(); return null;
+  }
+  return { name, spokenName, voiceMode: useDevice ? 'personal' : 'natural' };
+}
+function applyPersonalization(profile, { updateURL = true } = {}) {
+  const url = buildPersonalizationURL(window.location.href, profile);
+  // Re-parse to keep all entry points behind the same validation rules.
+  personalization = readPersonalization(new URL(url).search);
+  playerCopy = personalizationCopy(personalization);
+  if (updateURL) window.history.replaceState(null, '', url);
+  stopSpeech(); updateIdentity(); syncPlayerForm(); render();
+}
+async function copyPlayerLink() {
+  const profile = currentProfileForm();
+  if (!profile) return;
+  applyPersonalization(profile);
+  const input = $('#player-link');
+  try {
+    await navigator.clipboard.writeText(input.value);
+    $('#player-form-status').textContent = personalization.name ? '专属链接复制好啦，可以发给家人一起玩。' : '通用链接复制好啦。';
+    $('#copy-player-link').innerHTML = icon('check');
+    setTimeout(() => { $('#copy-player-link').innerHTML = icon('copy'); }, 1800);
+  } catch {
+    input.focus(); input.select();
+    $('#player-form-status').textContent = '链接已选中，长按或按住复制键就能复制。';
+  }
+}
 function art(head, body, label = '一位小动物朋友', extraClass = '', headOnly = false) {
   return animalSVG(head, body, { className: `animal ${extraClass}`, label, decorated: false, headOnly });
 }
@@ -119,9 +207,9 @@ function progress() {
 function homeHTML() {
   const resume = state.completed > 0 && state.completed < LESSONS.length;
   return `<section class="home-screen screen-enter">
-    <span class="eyebrow">${icon('sparkle')}给好奇的米奇</span>
-    <h1>米奇<em>猜猜猜</em></h1>
-    <p class="home-description">米奇，准备好了吗？<br>和猫、猫头鹰一起，玩名字魔法。</p>
+    <span class="eyebrow">${icon('sparkle')}${escapeHTML(playerCopy.eyebrow)}</span>
+    <h1${[...personalization.name].length > 6 ? ' class="has-long-name"' : ''}><span class="player-title">${escapeHTML(personalization.name || '动物')}</span><em>猜猜猜</em></h1>
+    <p class="home-description">${escapeHTML(playerCopy.greeting)}<br>和猫、猫头鹰一起，玩名字魔法。</p>
     <div class="intro-friends">
       <div class="friend-card"><span class="friend-sticker">会喵喵叫的我</span>${art('cat', 'cat', '一只猫')}<div class="friend-name">猫<button type="button" data-action="speak" data-text="${SPEECH.cat}" aria-label="听一听猫的名字" title="听一听">${icon('sound')}</button></div></div>
       <div class="friend-card"><span class="friend-sticker">圆圆眼睛的我</span>${art('owl', 'owl', '一只猫头鹰')}<div class="friend-name">猫头鹰<button type="button" data-action="speak" data-text="${SPEECH.owl}" aria-label="听一听猫头鹰的名字" title="听一听">${icon('sound')}</button></div></div>
@@ -286,7 +374,7 @@ function nestedChallengeHTML() {
 function nestedMixHTML() {
   if (!state.nestTree) setNestedTree(randomComposition(2), { remember: false });
   const tree = state.nestTree;
-  return `<section class="nested-screen screen-enter"><div class="topline">${modeTabs('mix')}<span class="progress-text">我的名字魔法</span></div>${mixStyleHTML()}<header class="nested-heading"><div><h1 tabindex="-1">名字套娃，<span>考考注意力</span></h1><p>拼好的朋友还能继续拼。米奇，试试能记住几层？</p></div><span class="nested-depth-badge">现在 ${tree.depth} 层<span>最多 ${MAX_NESTING} 层</span></span></header><div class="nested-toolbar"><div class="nested-levels"><span>随机叠几层？</span><div role="group" aria-label="选择随机组合层数">${Array.from({ length: MAX_NESTING }, (_, index) => `<button type="button" data-action="nest-level" data-depth="${index + 1}" aria-pressed="${tree.depth === index + 1}" aria-label="随机拼 ${index + 1} 层">${index + 1}</button>`).join('')}</div></div><div class="nested-tools"><button class="secondary-button" type="button" data-action="nest-random">${icon('shuffle')}随机交叉</button><button class="text-button" type="button" data-action="nest-swap">交换两个来源</button><button class="text-button" type="button" data-action="nest-undo"${state.nestUndo.length ? '' : ' disabled'}>退回上一步</button></div></div>${nestedPickerHTML()}<div class="game-card nested-game-card"><div class="game-layout"><div class="nested-stage"><p class="source-stage-title">点来源卡，看看取了哪一部分</p><div class="source-cards">${nestedSourceHTML('head')}${nestedSourceHTML('body')}</div><p class="source-image-note">淡色部分留下，亮色部分拿过来。</p><div class="source-result ${state.nestFocus ? `is-lit-${state.nestFocus}` : ''}"><p class="source-result-title">拼到一起 ↓</p>${art(tree.head, tree.body, '两张来源图组成的一个头和一个身体', 'nested-result-animal')}<div class="source-result-legend"><span>从绿色卡取头</span><span>从金色卡取身体</span></div></div><p class="nested-picture-rule">名字可以套娃，图里一直只有一个头和一个身体。</p></div>${nestedChallengeHTML()}</div></div><details class="nested-rules"><summary>套娃怎么算层数？</summary><p>原来的猫、猫头鹰和鹰是 0 层。拼一次是 1 层，再把拼好的动物作为来源，就能继续往上叠。两张来源中较深的层数，再加 1，就是新层数。</p><p>第 11、12 轮的组合都是 2 层。这里左右两张都能自由换，也能选自己刚拼过的作品。</p><p>最多 ${MAX_NESTING} 层、${MAX_NAME_LENGTH} 个字。长名字分段看，能少一点“脑袋打结”！</p></details></section>`;
+  return `<section class="nested-screen screen-enter"><div class="topline">${modeTabs('mix')}<span class="progress-text">我的名字魔法</span></div>${mixStyleHTML()}<header class="nested-heading"><div><h1 tabindex="-1">名字套娃，<span>考考注意力</span></h1><p>拼好的朋友还能继续拼。${escapeHTML(playerCopy.address)}试试能记住几层？</p></div><span class="nested-depth-badge">现在 ${tree.depth} 层<span>最多 ${MAX_NESTING} 层</span></span></header><div class="nested-toolbar"><div class="nested-levels"><span>随机叠几层？</span><div role="group" aria-label="选择随机组合层数">${Array.from({ length: MAX_NESTING }, (_, index) => `<button type="button" data-action="nest-level" data-depth="${index + 1}" aria-pressed="${tree.depth === index + 1}" aria-label="随机拼 ${index + 1} 层">${index + 1}</button>`).join('')}</div></div><div class="nested-tools"><button class="secondary-button" type="button" data-action="nest-random">${icon('shuffle')}随机交叉</button><button class="text-button" type="button" data-action="nest-swap">交换两个来源</button><button class="text-button" type="button" data-action="nest-undo"${state.nestUndo.length ? '' : ' disabled'}>退回上一步</button></div></div>${nestedPickerHTML()}<div class="game-card nested-game-card"><div class="game-layout"><div class="nested-stage"><p class="source-stage-title">点来源卡，看看取了哪一部分</p><div class="source-cards">${nestedSourceHTML('head')}${nestedSourceHTML('body')}</div><p class="source-image-note">淡色部分留下，亮色部分拿过来。</p><div class="source-result ${state.nestFocus ? `is-lit-${state.nestFocus}` : ''}"><p class="source-result-title">拼到一起 ↓</p>${art(tree.head, tree.body, '两张来源图组成的一个头和一个身体', 'nested-result-animal')}<div class="source-result-legend"><span>从绿色卡取头</span><span>从金色卡取身体</span></div></div><p class="nested-picture-rule">名字可以套娃，图里一直只有一个头和一个身体。</p></div>${nestedChallengeHTML()}</div></div><details class="nested-rules"><summary>套娃怎么算层数？</summary><p>原来的猫、猫头鹰和鹰是 0 层。拼一次是 1 层，再把拼好的动物作为来源，就能继续往上叠。两张来源中较深的层数，再加 1，就是新层数。</p><p>第 11、12 轮的组合都是 2 层。这里左右两张都能自由换，也能选自己刚拼过的作品。</p><p>最多 ${MAX_NESTING} 层、${MAX_NAME_LENGTH} 个字。长名字分段看，能少一点“脑袋打结”！</p></details></section>`;
 }
 function handleNestedAction(action, button) {
   if (state.mode !== 'mix' || state.mixStyle !== 'nested' || !state.nestTree) return;
@@ -367,7 +455,7 @@ function handleNestedAction(action, button) {
   setNestedTree(next); render(); $(focusSelector)?.focus({ preventScroll: !['nest-pick', 'nest-promote'].includes(action) });
 }
 function finishHTML() {
-  return `<section class="finish-screen screen-enter"><span class="eyebrow">${icon('sparkle')}名字魔法师，完成啦</span><div class="finish-art">${art('cat', 'owl', '戴着小星星的猫头猫头鹰')}<span class="medal" aria-hidden="true">${icon('star', true)}</span></div><h1 tabindex="-1">小小脑袋，大大想象！</h1><p>米奇，你完成了 ${LESSONS.length} 轮，发现了好多新名字。<br>再听听三位老朋友的英文名字吧。</p><div class="finish-stars" aria-label="收获${LESSONS.length}颗好奇心小星星">${Array.from({ length: LESSONS.length }, () => icon('star', true)).join('')}</div>
+  return `<section class="finish-screen screen-enter"><span class="eyebrow">${icon('sparkle')}名字魔法师，完成啦</span><div class="finish-art">${art('cat', 'owl', '戴着小星星的猫头猫头鹰')}<span class="medal" aria-hidden="true">${icon('star', true)}</span></div><h1 tabindex="-1">小小脑袋，大大想象！</h1><p>${escapeHTML(playerCopy.address)}你完成了 ${LESSONS.length} 轮，发现了好多新名字。<br>再听听三位老朋友的英文名字吧。</p><div class="finish-stars" aria-label="收获${LESSONS.length}颗好奇心小星星">${Array.from({ length: LESSONS.length }, () => icon('star', true)).join('')}</div>
     <section class="english-invitation" aria-label="通关后的英语小彩蛋"><h2>再带走 3 个英文单词</h2><p>点小动物听名字，再一起拼字母、读句子。</p><div class="english-mini-friends">${ENGLISH_WORDS.map(word => `<button type="button" data-action="english" data-word="${word.id}" aria-label="学习${word.meaning}的英文：${word.word}">${art(word.id, word.id, `一只${word.meaning}`)}<strong lang="en">${word.word}</strong><span>${word.meaning}</span></button>`).join('')}</div><button class="primary-button" type="button" data-action="english">${icon('sound')}学 3 个英文单词</button></section>
     <div class="finish-actions"><button class="secondary-button" type="button" data-action="mix">${icon('puzzle')}去拼我的新朋友</button><button class="secondary-button" type="button" data-action="restart">再猜一遍</button></div><button class="bonus-button" data-action="bonus" type="button">${icon('sparkle')}和大人玩绕口令彩蛋</button></section>`;
 }
@@ -402,7 +490,7 @@ function englishTestHTML() {
     <button class="english-return text-button" type="button" data-action="english">再学一遍三个词</button></section>`;
 }
 function englishDoneHTML() {
-  return `<section class="finish-screen english-done-screen screen-enter"><span class="eyebrow">${icon('star', true)}三个英文朋友，都找到啦</span><h1 tabindex="-1">米奇，读给家人听吧！</h1><p>点小喇叭再听一次，也可以自己说一说。</p><div class="english-mini-friends">${ENGLISH_WORDS.map(word => `<button type="button" data-action="english-repeat" data-word="${word.id}" aria-label="再听${word.word}">${art(word.id, word.id, `一只${word.meaning}`)}<strong lang="en">${word.word}</strong><span>${word.meaning}</span>${icon('sound')}</button>`).join('')}</div><div class="finish-actions"><button class="primary-button" type="button" data-action="english-test">${icon('sound')}再听一轮</button><button class="secondary-button" type="button" data-action="english">再学一遍</button></div><button class="english-return text-button" type="button" data-action="finish">收好我的小星星</button></section>`;
+  return `<section class="finish-screen english-done-screen screen-enter"><span class="eyebrow">${icon('star', true)}三个英文朋友，都找到啦</span><h1 tabindex="-1">${escapeHTML(playerCopy.address)}读给家人听吧！</h1><p>点小喇叭再听一次，也可以自己说一说。</p><div class="english-mini-friends">${ENGLISH_WORDS.map(word => `<button type="button" data-action="english-repeat" data-word="${word.id}" aria-label="再听${word.word}">${art(word.id, word.id, `一只${word.meaning}`)}<strong lang="en">${word.word}</strong><span>${word.meaning}</span>${icon('sound')}</button>`).join('')}</div><div class="finish-actions"><button class="primary-button" type="button" data-action="english-test">${icon('sound')}再听一轮</button><button class="secondary-button" type="button" data-action="english">再学一遍</button></div><button class="english-return text-button" type="button" data-action="finish">收好我的小星星</button></section>`;
 }
 function shuffledEnglishIds() {
   const result = ENGLISH_WORDS.map(word => word.id);
@@ -459,7 +547,7 @@ function prepareCurrentSpeech() {
   } else if (state.mode === 'english-test' || state.mode === 'english-done') {
     lines = ENGLISH_WORDS.map(word => word.speech);
   }
-  void narrator.prepare(lines);
+  prepareSpeech(lines);
 }
 function render({ focus = false, scroll = false } = {}) {
   app.innerHTML = ({ home: homeHTML, quiz: quizHTML, mix: mixHTML, finish: finishHTML, bonus: bonusHTML, english: englishHTML, 'english-test': englishTestHTML, 'english-done': englishDoneHTML }[state.mode] || homeHTML)();
@@ -500,15 +588,18 @@ function completeAnswer(chosen) {
 }
 function openHelp() {
   stopSpeech();
-  void narrator.prepare([SPEECH.test]);
+  prepareSpeech([SPEECH.test]);
   lastFocusedElement = document.activeElement;
   const dialog = $('#help-dialog');
+  syncPlayerForm();
+  $('#player-form-status').textContent = '';
   updateVoiceInfo();
   if (!dialog.open) dialog.showModal();
 }
 function closeHelp() { stopSpeech(); $('#help-dialog').close(); lastFocusedElement?.focus(); }
 $('#help-button').innerHTML = icon('help');
 $('#close-help').innerHTML = icon('close');
+$('#copy-player-link').innerHTML = icon('copy');
 $('#help-button').addEventListener('click', openHelp);
 $('#about-button').addEventListener('click', openHelp);
 $('#close-help').addEventListener('click', closeHelp);
@@ -518,7 +609,29 @@ $('#audio-retry').addEventListener('click', () => narrator.retry());
 $('#audio-settings').addEventListener('click', openHelp);
 $('#audio-dismiss').addEventListener('click', stopSpeech);
 $('#voice-test').addEventListener('click', () => say(SPEECH.test, { force: true }));
-$('#device-voice-test').addEventListener('click', () => narrator.speak(SPEECH.test, { device: true }));
+$('#device-voice-test').addEventListener('click', () => narrator.speak(`${personalization.name ? `${personalization.spokenName}，` : ''}${SPEECH.test}`, { device: true, fallbackText: SPEECH.test }));
+$('#player-name').addEventListener('input', updatePlayerForm);
+$('#player-personal-voice').addEventListener('change', updatePlayerForm);
+$('#player-say').addEventListener('input', updatePlayerForm);
+$('#player-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const profile = currentProfileForm();
+  if (!profile) return;
+  applyPersonalization(profile);
+  $('#player-form-status').textContent = personalization.name ? `已换成${personalization.name}的专属游戏。` : '已切回通用版。';
+});
+$('#player-generic').addEventListener('click', () => {
+  applyPersonalization({ name: '' });
+  $('#player-form-status').textContent = '已切回通用版，链接里也没有名字啦。';
+});
+$('#copy-player-link').addEventListener('click', copyPlayerLink);
+$('#player-voice-preview').addEventListener('click', () => {
+  const profile = currentProfileForm();
+  if (!profile) return;
+  stopSpeech();
+  const request = greetingRequest(SPEECH.test, profile);
+  narrator.speak(request.text, request.options);
+});
 $('#help-dialog').addEventListener('click', event => { if (event.target === $('#help-dialog')) { const box = event.target.getBoundingClientRect(); if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) closeHelp(); } });
 $('#home-button').addEventListener('click', () => { stopSpeech(); state.mode = 'home'; render({ scroll: true }); });
 $('#sound-button').addEventListener('click', () => {
@@ -695,5 +808,8 @@ app.addEventListener('click', event => {
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopSpeech(); });
 window.addEventListener('pagehide', stopSpeech);
+window.addEventListener('popstate', () => applyPersonalization(readPersonalization(window.location.search), { updateURL: false }));
+updateIdentity();
+syncPlayerForm();
 render();
 updateVoiceInfo();

@@ -535,6 +535,123 @@ test('Chinese length substitutions preserve original manifest keys and never app
   assert.equal(h.synth.current.voice, english);
 });
 
+test('a personalized greeting falls back synchronously when its device voice is absent', () => {
+  for (const options of [{}, { voices: [] }, { voices: [english] }]) {
+    const h = harness(options);
+    let insideClick = true;
+    h.media.onPlay = () => assert.equal(insideClick, true);
+    h.narrator.speak('小满，准备好了吗？', { device: true, fallbackText: '猫' });
+    insideClick = false;
+    assert.equal(h.media.requests.length, 1);
+    assert.equal(h.media.requests[0].src, clips.猫);
+    assert.equal(h.latest.source, 'recording');
+    assert.equal(h.latest.state, 'loading');
+    assert.equal(h.synth?.utterances.length || 0, 0);
+  }
+});
+
+test('a device greeting error falls back once, ignores late callbacks, and retries the recording', async () => {
+  const h = harness({ voices: [chinese] });
+  h.narrator.speak('小满，准备好了吗？', { device: true, fallbackText: '猫' });
+  const old = h.synth.current;
+  const callbacks = { start: old.onstart, end: old.onend, error: old.onerror };
+  callbacks.error({ error: 'voice-unavailable' });
+  assert.equal(h.media.requests.length, 1);
+  assert.equal(h.media.requests[0].src, clips.猫);
+  assert.equal(h.synth.cancelCalls, 1);
+  const states = h.states.length;
+  callbacks.start(); callbacks.end(); callbacks.error({ error: 'network' });
+  assert.equal(h.states.length, states);
+  assert.equal(h.media.requests.length, 1);
+  h.media.requests[0].reject(namedError('NotAllowedError'));
+  await flush();
+  assert.equal(h.latest.state, 'blocked');
+  h.narrator.retry();
+  assert.equal(h.media.requests[1].src, clips.猫);
+  assert.equal(h.synth.utterances.length, 1, 'retry must not repeat the failed device greeting');
+});
+
+test('a greeting that does not start uses its recording after 1.5 seconds', () => {
+  const h = harness({ voices: [chinese] });
+  h.narrator.speak('小满，准备好了吗？', { device: true, fallbackText: '猫' });
+  const lateStart = h.synth.current.onstart;
+  h.clock.tick(1499);
+  assert.equal(h.media.requests.length, 0);
+  h.clock.tick(1);
+  assert.equal(h.media.requests.length, 1);
+  assert.equal(h.media.requests[0].src, clips.猫);
+  h.media.fire('playing');
+  lateStart();
+  h.clock.tick(15000);
+  assert.equal(h.media.requests.length, 1);
+  assert.equal(h.latest.source, 'recording');
+  assert.equal(h.latest.state, 'playing');
+});
+
+test('a started greeting has a bounded wait for completion, while a normal end cancels it', () => {
+  const h = harness({ voices: [chinese] });
+  h.narrator.speak('小满，准备好了吗？', { device: true, fallbackText: '猫' });
+  h.synth.start();
+  h.clock.tick(14999);
+  assert.equal(h.media.requests.length, 0);
+  h.clock.tick(1);
+  assert.equal(h.media.requests[0].src, clips.猫);
+  h.narrator.speak('小满，完成啦！', { device: true, fallbackText: '猫头鹰' });
+  h.synth.start(); h.synth.finish();
+  h.clock.tick(16000);
+  assert.equal(h.media.requests.length, 1);
+  assert.equal(h.latest.state, 'idle');
+});
+
+test('stop, replacement and device interruption never resurrect an old greeting fallback', () => {
+  for (const action of ['stop', 'replace', 'cancel']) {
+    const h = harness({ voices: [chinese] });
+    h.narrator.speak('小满，准备好了吗？', { device: true, fallbackText: '猫' });
+    const oldError = h.synth.current.onerror;
+    if (action === 'stop') h.narrator.stop();
+    if (action === 'replace') { h.narrator.speak('猫头鹰'); h.media.fire('playing'); }
+    if (action === 'cancel') h.synth.cancel();
+    const states = h.states.length;
+    oldError({ error: 'network' });
+    h.clock.tick(20000);
+    assert.equal(h.media.requests.length, action === 'replace' ? 1 : 0, action);
+    assert.equal(h.states.length, states, action);
+    assert.equal(h.latest.state, action === 'replace' ? 'playing' : 'idle', action);
+  }
+});
+
+test('synchronous device exceptions use the configured recording', () => {
+  for (const operation of ['construct', 'speak', 'resume']) {
+    const synth = new Synth(); synth.voices = [chinese];
+    const narratorOptions = {};
+    const throwError = () => { throw new Error('Unavailable device engine'); };
+    if (operation === 'construct') narratorOptions.Utterance = class { constructor() { throwError(); } };
+    if (operation === 'speak') synth.speak = throwError;
+    if (operation === 'resume') { synth.paused = true; synth.resume = throwError; }
+    const h = harness({ synth, narratorOptions });
+    assert.doesNotThrow(() => h.narrator.speak('小满，准备好了吗？', { device: true, fallbackText: '猫' }));
+    assert.equal(h.media.requests.length, 1, operation);
+    assert.equal(h.media.requests[0].src, clips.猫, operation);
+  }
+});
+
+test('fallback requires an explicit device request and an allowlisted local recording', () => {
+  const unsafe = { 外站: 'https://outside.invalid/voice.mp3', 上级: 'assets/voice/../voice.mp3', 参数: 'assets/voice/voice.mp3?x=1' };
+  for (const options of [
+    { fallbackText: '猫' },
+    ...['', '不存在', ...Object.keys(unsafe)].map(fallbackText => ({ device: true, fallbackText })),
+  ]) {
+    const h = harness({ voices: [chinese], manifest: { clips: { ...clips, ...unsafe } } });
+    h.narrator.speak('小满，准备好了吗？', options);
+    h.clock.tick(1500);
+    assert.equal(h.media.requests.length, 0);
+    assert.equal(h.latest.state, 'loading');
+    h.clock.tick(3500);
+    assert.equal(h.latest.state, 'unavailable');
+    assert.equal(h.media.requests.length, 0);
+  }
+});
+
 test('prepare deduplicates safe manifest assets without playing or changing visible state', async () => {
   const h = preloadHarness({ manifest: { clips: {
     ...clips, 小猫: clips.猫,

@@ -4,12 +4,21 @@ import { ANIMALS, LESSONS, BONUS, makeName, explainMix } from './game-data.js?v=
 export const SPEECH = Object.freeze({
   cat: '猫。小猫喵喵叫。',
   owl: '猫头鹰。猫头鹰是一种鸟。',
-  welcome: '米奇，声音打开啦。我们一起猜一猜吧。',
-  test: '米奇，准备好了吗？我们一起看一看，猜一猜吧。',
+  welcome: '声音打开啦。我们一起猜一猜吧。',
+  test: '准备好了吗？我们一起看一看，猜一猜吧。',
   mix: '点一下换头，点一下换身体，拼出你的新朋友吧。',
   choices: '你觉得是哪个名字？点小喇叭听一听，再选一个。',
   retry: '再看看它的头和身体，换一个名字试试吧。',
-  finish: '米奇，你完成啦！这些名字真有趣。再去拼一个新朋友吧。',
+  finish: '你完成啦！这些名字真有趣。再去拼一个新朋友吧。',
+});
+
+// A named greeting is used only when that exact name has a prepared recording.
+export const RECORDED_GREETINGS = Object.freeze({
+  '米奇': Object.freeze({
+    welcome: '米奇，声音打开啦。我们一起猜一猜吧。',
+    test: '米奇，准备好了吗？我们一起看一看，猜一猜吧。',
+    finish: '米奇，你完成啦！这些名字真有趣。再去拼一个新朋友吧。',
+  }),
 });
 
 // Hints identify one visible part at a time; none gives away the complete name.
@@ -32,6 +41,9 @@ export function bonusSpeech(bonus) {
 
 export function voiceLines() {
   const lines = new Set([...Object.values(SPEECH), ...Object.values(QUIZ_SPEECH)]);
+  for (const greetings of Object.values(RECORDED_GREETINGS)) {
+    Object.values(greetings).forEach(line => lines.add(line));
+  }
   for (const lesson of LESSONS) {
     [lesson.speech, lesson.hint, lesson.answer, lesson.explanation, ...lesson.choices].forEach(line => lines.add(line));
   }

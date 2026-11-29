@@ -4,17 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#edf7f3">
-  <meta name="description" content="米奇的专属小游戏。和猫、猫头鹰一起，听一听、猜一猜、自由拼，玩有趣的名字魔法。">
+  <meta name="description" content="给每一个好奇的小朋友的动物小游戏。和猫、猫头鹰一起，听一听、猜一猜、自由拼，玩有趣的名字魔法。">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="robots" content="noindex, nofollow">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="application-name" content="米奇猜猜猜">
-  <meta name="apple-mobile-web-app-title" content="米奇猜猜猜">
-  <meta property="og:title" content="米奇猜猜猜">
-  <meta property="og:description" content="米奇的专属动物小游戏。看一看，自由猜，需要时再要提示。">
-  <title>米奇猜猜猜 · 米奇的专属小游戏</title>
+  <meta name="application-name" content="动物猜猜猜">
+  <meta name="apple-mobile-web-app-title" content="动物猜猜猜">
+  <meta property="og:title" content="动物猜猜猜">
+  <meta property="og:description" content="给每一个好奇的小朋友的动物小游戏。看一看，自由猜，需要时再要提示。">
+  <title>动物猜猜猜 · 看图猜名字</title>
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
-  <link rel="stylesheet" href="./app.css?v=7">
+  <link rel="stylesheet" href="./app.css?v=8">
 </head>
 <body>
   <div class="sky-decoration" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -22,7 +23,7 @@
     <header class="site-header">
       <button class="brand" id="home-button" type="button" aria-label="回到游戏首页" title="回到游戏首页">
         <span class="brand-mark" aria-hidden="true">?<span>!</span></span>
-        <span>米奇猜猜猜<small>米奇的专属小游戏</small></span>
+        <span class="brand-copy"><span id="brand-title">动物猜猜猜</span><small id="brand-subtitle">看图猜名字，一起玩魔法</small></span>
       </button>
       <div class="header-actions">
         <button class="icon-button" id="sound-button" type="button" aria-label="开启语音" title="开启语音" aria-pressed="false"></button>
@@ -41,7 +42,7 @@
   <dialog id="help-dialog" aria-labelledby="dialog-title">
     <div class="dialog-top"><span class="eyebrow">一起玩，更有趣</span><button class="icon-button" id="close-help" type="button" aria-label="关闭说明" title="关闭说明"></button></div>
     <h2 id="dialog-title">给大人的小纸条</h2>
-    <p>每一轮先看图、听题，让米奇自由说出想到的名字。准备好了，点“我猜好了，选一选”，从三个名字里选一个；选对后一起听讲解。</p>
+    <p id="help-intro">每一轮先看图、听题，让小朋友自由说出想到的名字。准备好了，点“我猜好了，选一选”，从三个名字里选一个；选对后一起听讲解。</p>
     <div class="help-tip"><strong>猜一猜</strong><span>想不出来就要一点提示，还能点小卡片，找找头、找找身体。随时可以点“给我选项，我来选”；答错可以再试，没有倒计时。</span></div>
     <div class="help-tip"><strong>拼一拼</strong><span>点一下换头，点一下换身体，创造自己的小动物。</span></div>
     <div class="help-tip"><strong>来源名字接龙</strong><span>最后两轮从前面的图片取头和身体。先听两张来源卡的完整名字，再接出长名字。绿色标取头，金色标取身体；点卡片可以点亮对应部分。图上始终只有一个头和一个身体。</span></div>
@@ -49,6 +50,21 @@
     <div class="help-tip"><strong>英语小彩蛋</strong><span>通关后学 cat、owl、eagle 三个词。听单词、拼字母，再跟读一句话；还可以玩听音选图。跟着说就好，没有录音和打分。</span></div>
     <p class="small-note">猫头鹰是一种鸟，不是猫和鹰拼起来的。游戏中的混合动物是想象出来的。</p>
     <p class="small-note">认图小提示：猫头鹰有大圆眼、圆脸盘和横纹肚皮；鹰有醒目的弯钩嘴、长翅羽和白尾。鹰的外形参考成年白头海雕；猫头鹰头顶画的是两簇羽毛。不同种类、年龄的鸟，羽色也会不同。</p>
+    <section class="player-settings" aria-labelledby="player-settings-title">
+      <h3 id="player-settings-title">谁来玩？</h3>
+      <p>填上名字，做一份专属小游戏。留空就是大家都能玩的通用版。</p>
+      <form id="player-form" autocomplete="off">
+        <label class="player-field" for="player-name">名字或角色昵称<input id="player-name" name="player-name" type="text" maxlength="32" placeholder="填个喜欢的称呼" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="player-name-hint player-form-error"></label>
+        <p id="player-name-hint" class="small-note">最多 16 个字。专属称呼跟着链接走，打开不带名字的链接就是通用版。</p>
+        <label class="player-voice-toggle" for="player-personal-voice"><input id="player-personal-voice" type="checkbox"><span>用设备朗读称呼<small>开场和通关时读出名字；不可用时播放自然配音。</small></span></label>
+        <div id="player-pronunciation" hidden><label class="player-field" for="player-say">名字怎么念（选填）<input id="player-say" name="player-say" type="text" maxlength="32" placeholder="用同音字帮助读准" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="player-say-hint player-form-error"></label><p id="player-say-hint" class="small-note">例如“长安”填“常安”。画面仍显示原名，只调整朗读。</p></div>
+        <p class="small-note">默认优先自然配音；没有专属录音时，使用无称呼版。题目和英文始终使用原有配音。</p>
+        <p id="player-form-error" class="player-form-error" role="alert"></p>
+        <div class="player-settings-actions"><button class="secondary-button" type="submit">用这个称呼</button><button id="player-voice-preview" class="text-button" type="button">试听称呼</button><button id="player-generic" class="text-button" type="button">切回通用版</button></div>
+      </form>
+      <div class="player-share"><input id="player-link" type="url" readonly aria-label="当前游戏链接"><button id="copy-player-link" class="icon-button" type="button" aria-label="复制游戏链接" title="复制游戏链接"></button></div>
+      <p id="player-form-status" class="small-note" role="status" aria-live="polite"></p>
+    </section>
     <section class="voice-settings" aria-labelledby="voice-settings-title">
       <h3 id="voice-settings-title">声音小帮手</h3>
       <p id="voice-source"></p>
@@ -63,6 +79,6 @@
     <button id="close-help-primary" class="primary-button" type="button">知道啦，去玩吧</button>
   </dialog>
   <noscript><div class="no-js">这个小游戏需要开启 JavaScript。请在手机浏览器中打开后再试。</div></noscript>
-  <script type="module" src="./app.js?v=7"></script>
+  <script type="module" src="./app.js?v=8"></script>
 </body>
 </html>
