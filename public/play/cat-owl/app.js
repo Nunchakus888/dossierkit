@@ -1,4 +1,4 @@
-import { animalSVG } from './animals.js';
+import { animalSVG } from './animals.js?v=7';
 import { ANIMALS, LESSONS, BONUS, makeName, explainMix } from './game-data.js?v=4';
 import { SPEECH, QUIZ_SPEECH, bonusSpeech } from './voice-lines.js?v=4';
 import { VOICE_MANIFEST } from './voice-manifest.js?v=4';
@@ -146,7 +146,7 @@ function hintPartArt(id, part) {
   // Crop the existing drawing to the part being compared, without revealing the
   // other part's identity or introducing a second set of illustration assets.
   const svg = art(id, id, `${ANIMALS[id].name}的${part === 'head' ? '头' : '身体'}`, '', part === 'head');
-  return svg.replace('viewBox="0 0 360 400"', `viewBox="${part === 'head' ? '72 108 216 190' : '83 198 230 190'}"`);
+  return svg.replace('viewBox="0 0 360 400"', `viewBox="${part === 'head' ? '72 108 216 190' : '35 198 290 190'}"`);
 }
 function hintGameHTML() {
   const done = state.hintStep === 'done';
@@ -198,7 +198,7 @@ function quizHTML() {
   </section>`;
 }
 function partSelector(part, title) {
-  return `<div class="part-selector ${part === 'body' ? 'body-selector' : ''}"><p class="part-title"><span class="part-dot" aria-hidden="true"></span>${title}</p><div class="part-choices" role="group" aria-label="${title}">${ids.map(id => `<button type="button" class="part-choice" data-action="part" data-part="${part}" data-animal="${id}" aria-pressed="${state[part] === id}" aria-label="${ANIMALS[id].name}的${part === 'head' ? '头' : '身体'}">${art(id, id, '', '', part === 'head')}<span>${ANIMALS[id].name}</span></button>`).join('')}</div></div>`;
+  return `<div class="part-selector ${part === 'body' ? 'body-selector' : ''}"><p class="part-title"><span class="part-dot" aria-hidden="true"></span>${title}</p><div class="part-choices" role="group" aria-label="${title}">${ids.map(id => `<button type="button" class="part-choice" data-action="part" data-part="${part}" data-animal="${id}" aria-pressed="${state[part] === id}" aria-label="${ANIMALS[id].name}的${part === 'head' ? '头' : '身体'}"><span class="part-choice-art${part === 'body' ? ' is-body' : ''}">${hintPartArt(id, part)}</span><span>${ANIMALS[id].name}</span></button>`).join('')}</div></div>`;
 }
 function mixHTML() {
   if (state.mixStyle === 'nested') return nestedMixHTML();

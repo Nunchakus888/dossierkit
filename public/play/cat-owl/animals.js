@@ -20,22 +20,26 @@ const bodies = {
     <path d="m283 267 16-3m-17 21 20 1" stroke="#65a99f" stroke-width="6"/>
   `,
   owl: `
-    <path d="M148 332v26m-9 10 9-10 10 10m-10-10-15 1m80-27v26m-9 10 9-10 10 10m-10-10 16 1" fill="none" stroke="#b77837" stroke-width="9"/>
-    <path d="M128 205c-26 27-35 65-30 94 5 33 29 52 82 52s77-19 82-52c5-29-4-67-30-94z" fill="#b98654"/>
-    <path d="M148 218c-23 13-31 37-30 67 1 35 20 52 62 52s61-17 62-52c1-30-7-54-30-67" fill="#f1d4a4" stroke="none"/>
-    <path d="M126 219c-16 13-26 32-27 56-1 25 9 43 21 47 8-17 12-37 12-56 0-16-2-32-6-47zM234 219c16 13 26 32 27 56 1 25-9 43-21 47-8-17-12-37-12-56 0-16 2-32 6-47z" fill="#94623e"/>
-    <path d="m110 265 16 8m-15 11 14 8m124-27-16 8m15 11-14 8" stroke="#c69661" stroke-width="4"/>
-    <path d="m151 251 7 8 7-8m30 0 7 8 7-8m-65 23 7 8 7-8m16 0 7 8 7-8m16 0 7 8 7-8m-65 23 7 8 7-8m30 0 7 8 7-8m-29 23 7 8 7-8" fill="none" stroke="#ba8651" stroke-width="3.5"/>
+    <path class="owl-short-tail" d="M157 323l3 31q20 13 40 0l3-31z" fill="#97613d"/>
+    <path d="M149 342v14m-12 7 12-7 11 7m51-21v14m-11 7 11-7 12 7" fill="none" stroke="#ac7941" stroke-width="7"/>
+    <path d="M128 205c-24 22-34 51-32 81 2 41 29 65 84 65s82-24 84-65c2-30-8-59-32-81z" fill="#ba8248"/>
+    <path d="M146 218c-22 16-31 40-29 70 2 33 23 50 63 50s61-17 63-50c2-30-7-54-29-70z" fill="#f5dbad" stroke="none"/>
+    <path class="owl-folded-wings" d="M123 224c-18 15-25 36-23 59 2 22 11 37 23 43 10-19 16-41 15-61-1-17-6-30-15-41zM237 224c18 15 25 36 23 59-2 22-11 37-23 43-10-19-16-41-15-61 1-17 6-30 15-41z" fill="#946237"/>
+    <path d="m110 261 17 8m-17 12 17 8m123-28-17 8m17 12-17 8" fill="none" stroke="#c99a60" stroke-width="4"/>
+    <path class="owl-breast-bars" d="M147 250q33 10 66 0m-70 22q37 12 74 0m-71 23q34 11 68 0m-59 22q25 8 50 0" fill="none" stroke="#ab7543" stroke-width="5"/>
+    <path class="owl-feathered-feet" d="M135 335q13 7 26 2l2 16-8-3-6 6-6-6-8 3zM225 335q-13 7-26 2l-2 16 8-3 6 6 6-6 8 3z" fill="#edd0a0" stroke-width="3"/>
   `,
   eagle: `
-    <path d="m156 308-14 38 21-5 17 12 17-12 21 5-14-38" fill="#f5eddc"/>
-    <path d="M141 204c-13 23-24 51-22 80 2 32 22 52 61 52s59-20 61-52c2-29-9-57-22-80z" fill="#8a6551"/>
-    <path d="M151 228c-13 15-17 34-16 52 2 28 16 42 45 42s43-14 45-42c1-18-3-37-16-52" fill="#ba8c69" stroke="none"/>
-    <path d="M132 220c-26 14-39 46-39 81 0 12 7 26 16 31l7-22 8 13 5-26 8 9c5-29 8-57-5-86zM228 220c26 14 39 46 39 81 0 12-7 26-16 31l-7-22-8 13-5-26-8 9c-5-29-8-57 5-86z" fill="#6e5145"/>
-    <path d="M117 250c-6 13-9 30-9 43m16-29c-3 9-5 19-6 27m125-41c6 13 9 30 9 43m-16-29c3 9 5 19 6 27" fill="none" stroke="#a17b60" stroke-width="4"/>
-    <path d="M153 326v22m54-22v22" fill="none" stroke="#eab64c" stroke-width="14"/>
-    <path d="M153 344c-9 0-19 6-22 14-1 4 2 7 6 5l14-8-2 11c-1 5 5 7 8 3l5-13 11 5c5 2 9-2 5-6-7-7-15-11-25-11zM207 344c9 0 19 6 22 14 1 4-2 7-6 5l-14-8 2 11c1 5-5 7-8 3l-5-13-11 5c-5 2-9-2-5-6 7-7 15-11 25-11z" fill="#f5c34f" stroke-width="4"/>
-    <path d="m157 270 7 7m17-9 6 7m15-5 6 6m-47 21 6 7m21-3 6 7" stroke="#d9b48b" stroke-width="4"/>
+    <path class="eagle-white-tail" d="m158 307-37 30q-5 7 3 12l17 7 11-4 12 9 16 2 16-2 12-9 11 4 17-7q8-5 3-12l-37-30z" fill="#fffdf2"/>
+    <path d="m160 324-19 28m31-26-8 31m24-31 8 31m4-33 19 28" fill="none" stroke="#bcc9c5" stroke-width="3.5"/>
+    <path class="eagle-spread-wings" d="M142 211c-25 0-49 13-67 32l-26 29c-4 6-1 11 5 9l23-12-19 25c-4 6 0 12 6 9l23-19-14 27c-3 6 2 11 8 7l23-23-8 23c-2 6 5 10 10 4l27-29c12-20 18-52 9-82zM218 211c25 0 49 13 67 32l26 29c4 6 1 11-5 9l-23-12 19 25c4 6 0 12-6 9l-23-19 14 27c3 6-2 11-8 7l-23-23 8 23c2 6-5 10-10 4l-27-29c-12-20-18-52-9-82z" fill="#5e473b"/>
+    <path d="M139 220c-24-1-43 11-59 31 24-12 43-13 63-5zM221 220c24-1 43 11 59 31-24-12-43-13-63-5z" fill="#946a4c" stroke="none"/>
+    <path class="eagle-wing-feathers" d="m128 244-50 25m53-12-44 27m44-13-27 24m128-51 50 25m-53-12 44 27m-44-13 27 24" fill="none" stroke="#b08a63" stroke-width="4"/>
+    <path d="M143 205c-9 25-17 45-14 74 3 30 19 50 51 50s48-20 51-50c3-29-5-49-14-74z" fill="#71503c"/>
+    <path d="M158 230c-12 20-14 46-4 66m48-66c12 20 14 46 4 66" fill="none" stroke="#997354" stroke-width="5"/>
+    <path d="M153 325v23m54-23v23" fill="none" stroke="#e7aa30" stroke-width="14"/>
+    <path class="eagle-talons" d="M153 344c-9 0-19 6-22 14-1 4 2 7 6 5l14-8-2 11c-1 5 5 7 8 3l5-13 11 5c5 2 9-2 5-6-7-7-15-11-25-11zM207 344c9 0 19 6 22 14 1 4-2 7-6 5l-14-8 2 11c1 5-5 7-8 3l-5-13-11 5c-5 2-9-2-5-6 7-7 15-11 25-11z" fill="#f5c34f" stroke-width="4"/>
+    <path d="m133 360-4 5m23 1-1 6m25-14 5 5m46-3 4 5m-23 1 1 6m-25-14-5 5" fill="none" stroke-width="3.5"/>
   `,
 };
 
@@ -57,33 +61,34 @@ const heads = {
     <path d="m114 179-30-5m30 14-31 4m163-13 30-5m-30 14 31 4" fill="none" stroke-width="3"/>
   `,
   owl: `
-    <path d="m106 113-8-47 46 31c23-8 49-8 72 0l46-31-8 47c15 16 23 36 20 57-4 35-40 59-94 59s-90-24-94-59c-3-21 5-41 20-57z" fill="#b98654"/>
-    <path d="m110 85 6 29 20-10zM250 85l-6 29-20-10z" fill="#e7c28e" stroke="none"/>
-    <path d="M180 122c-14-19-48-23-67-4-19 18-17 55 2 73 18 17 44 17 65 28 21-11 47-11 65-28 19-18 21-55 2-73-19-19-53-15-67 4z" fill="#f6e2bc" stroke="none"/>
-    <circle cx="143" cy="152" r="29" fill="#fffaf0" stroke="#8f643f" stroke-width="3"/>
-    <circle cx="217" cy="152" r="29" fill="#fffaf0" stroke="#8f643f" stroke-width="3"/>
-    <circle cx="146" cy="154" r="14" fill="${ink}" stroke="none"/>
-    <circle cx="214" cy="154" r="14" fill="${ink}" stroke="none"/>
-    <circle cx="150" cy="150" r="4.5" fill="#fff" stroke="none"/>
-    <circle cx="218" cy="150" r="4.5" fill="#fff" stroke="none"/>
-    <path d="M169 178q11-10 22 0l-11 19z" fill="#edba52" stroke-width="3.5"/>
-    <ellipse cx="117" cy="187" rx="12" ry="6" fill="#df9d7d" opacity=".85" stroke="none"/>
-    <ellipse cx="243" cy="187" rx="12" ry="6" fill="#df9d7d" opacity=".85" stroke="none"/>
-    <path d="m154 111 6 5m20-10v8m20-3-6 5" stroke="#8e5c37" stroke-width="3"/>
+    <path d="m105 116-6-40 15 10 3-16 28 29c24-9 46-9 70 0l28-29 3 16 15-10-6 40c15 17 22 38 17 59-7 33-42 55-92 55s-85-22-92-55c-5-21 2-42 17-59z" fill="#ad743f"/>
+    <path class="owl-feather-tufts" d="m112 94 13 14m123-14-13 14" fill="none" stroke="#704b30" stroke-width="4"/>
+    <g class="owl-face-discs" fill="#ffedc9" stroke="#805635" stroke-width="3.5">
+      <ellipse cx="141" cy="157" rx="42" ry="47"/>
+      <ellipse cx="219" cy="157" rx="42" ry="47"/>
+    </g>
+    <circle cx="142" cy="155" r="26" fill="#ecc665" stroke="#644c32" stroke-width="3.5"/>
+    <circle cx="218" cy="155" r="26" fill="#ecc665" stroke="#644c32" stroke-width="3.5"/>
+    <circle cx="142" cy="155" r="15" fill="${ink}" stroke="none"/>
+    <circle cx="218" cy="155" r="15" fill="${ink}" stroke="none"/>
+    <circle cx="147" cy="150" r="5" fill="#fff" stroke="none"/>
+    <circle cx="223" cy="150" r="5" fill="#fff" stroke="none"/>
+    <path class="owl-short-bill" d="M170 186q10-8 20 0c0 9-5 15-10 21-1-7-6-12-10-21z" fill="#c18b3c" stroke-width="3.5"/>
+    <path d="m111 193 10 4m118-4-10 4" fill="none" stroke="#d8b783" stroke-width="4"/>
   `,
   eagle: `
-    <path d="M100 138c1-21 14-39 33-48l-2-15 27 9 20-14 11 15c36-2 66 15 73 44 9 35-2 62-18 77l-14-6-5 20-20-7-10 17-15-12-15 12-10-17-20 7-5-20-14 6c-14-15-21-39-16-68z" fill="#fffaf0"/>
-    <path d="M111 152c-3 22 5 36 17 45l13-9 5 17 16-7 18 13 18-13 16 7 5-17 13 9c12-9 20-23 17-45" fill="#e9e9d9" stroke="none" opacity=".7"/>
-    <path d="M119 139q15-10 29-1m64 0q14-9 29 1" fill="none" stroke="#c7cbbb" stroke-width="5"/>
-    <ellipse cx="140" cy="155" rx="10" ry="13" fill="${ink}" stroke="none"/>
-    <ellipse cx="220" cy="155" rx="10" ry="13" fill="${ink}" stroke="none"/>
-    <circle cx="143" cy="151" r="3.5" fill="#fff" stroke="none"/>
-    <circle cx="223" cy="151" r="3.5" fill="#fff" stroke="none"/>
-    <ellipse cx="120" cy="180" rx="13" ry="6" fill="#efb1a0" opacity=".7" stroke="none"/>
-    <ellipse cx="240" cy="180" rx="13" ry="6" fill="#efb1a0" opacity=".7" stroke="none"/>
-    <path d="M163 177c0-15 34-15 34 0 0 10-7 18-17 25-1-8-7-11-17-13z" fill="#f3c351" stroke-width="3.5"/>
-    <path d="M164 181q15-4 28 3" fill="none" stroke="#c88d37" stroke-width="2.5"/>
-    <circle cx="176" cy="174" r="2" fill="#956b32" stroke="none"/>
+    <path d="M102 139c-1-37 30-62 76-62s75 20 82 51c7 31-3 57-20 74l-8 18-16-8-14 18-20-10-18 12-12-19-20 7-6-18c-15-10-23-34-24-63z" fill="#fffef5"/>
+    <path d="M115 171c2 15 11 26 23 32l14-6 10 19 19-10 20 10 13-18 16 5c13-9 20-21 23-37-2 23-11 36-23 43l-15-6-13 17-20-10-18 12-12-19-17 7c-10-9-17-24-20-39z" fill="#dbe4df" stroke="none"/>
+    <path d="M118 134q18-7 36 2m52 0q18-9 36-2" fill="none" stroke="#b9c9c1" stroke-width="4"/>
+    <path class="eagle-almond-eyes" d="M118 150c9-11 26-11 37-1-10 15-27 17-37 1zM205 149c11-10 28-10 37 1-10 16-27 14-37-1z" fill="#edc76c" stroke-width="3.5"/>
+    <circle cx="137" cy="151" r="7.5" fill="${ink}" stroke="none"/>
+    <circle cx="223" cy="151" r="7.5" fill="${ink}" stroke="none"/>
+    <circle cx="139" cy="148" r="2.5" fill="#fff" stroke="none"/>
+    <circle cx="225" cy="148" r="2.5" fill="#fff" stroke="none"/>
+    <path class="eagle-hooked-bill" d="M161 170c-1-13 19-17 37-10 20 7 28 22 22 39-4 11-13 19-22 22 5-12 2-22-7-28l-22-3c-6-5-9-12-8-20z" fill="#f2bd39" stroke-width="4"/>
+    <path d="M166 176c15-7 38-2 47 11" fill="none" stroke="#b37a24" stroke-width="3"/>
+    <path d="M168 164q12-5 24 0" fill="none" stroke="#ffe28d" stroke-width="3"/>
+    <ellipse cx="175" cy="168" rx="3" ry="2.3" fill="#8b642d" stroke="none"/>
   `,
 };
 
