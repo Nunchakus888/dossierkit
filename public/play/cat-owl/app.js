@@ -1,12 +1,13 @@
 import { animalSVG } from './animals.js?v=7';
 import { ANIMALS, LESSONS, BONUS, makeName, explainMix } from './game-data.js?v=4';
-import { SPEECH, QUIZ_SPEECH, RECORDED_GREETINGS, bonusSpeech } from './voice-lines.js?v=8';
-import { VOICE_MANIFEST } from './voice-manifest.js?v=8';
+import { SPEECH, QUIZ_SPEECH, RECORDED_GREETINGS, bonusSpeech } from './voice-lines.js?v=9';
+import { VOICE_MANIFEST } from './voice-manifest.js?v=9';
 import { createNarrator } from './audio-player.js?v=8';
 import { ENGLISH_WORDS, englishSpeechLines } from './english-data.js?v=5';
 import { ENGLISH_VOICE_MANIFEST } from './english-voice-manifest.js?v=5';
-import { MAX_NESTING, MAX_NAME_LENGTH, compose, compositionIssue, randomComposition, nestedChoices, starterSources } from './nested-mix.js?v=6';
+import { MAX_NESTING, MAX_NAME_LENGTH, compose, compositionIssue, randomComposition, starterSources } from './nested-mix.js?v=6';
 import { MAX_PLAYER_NAME_LENGTH, normalizePlayerName, readPersonalization, buildPersonalizationURL, personalizationCopy } from './personalization.js?v=8';
+import { lessonRoots, nestedRoots, createWordBuilder, placeWord, removeWord, moveWord, clearWords, canSubmit, isWordAnswer } from './word-builder.js?v=9';
 
 const $ = (selector) => document.querySelector(selector);
 const app = $('#app');
@@ -45,9 +46,9 @@ function readProgress() {
   } catch { return { completed: 0, sound: false, englishUnlocked: false }; }
 }
 const saved = readProgress();
-const state = { mode: 'home', round: 0, completed: saved.completed, sound: saved.sound, answered: false, chosen: null, feedback: '', quizStage: 'guess', hintRequested: false, hintStep: 'head', hintAttempt: null, hintFeedback: '', sourceFocus: '', head: 'cat', body: 'owl', bonus: 0, literal: false };
+const state = { mode: 'home', round: 0, completed: saved.completed, sound: saved.sound, answered: false, wordBuild: null, feedback: '', quizStage: 'guess', hintRequested: false, hintStep: 'head', hintAttempt: null, hintFeedback: '', sourceFocus: '', head: 'cat', body: 'owl', bonus: 0, literal: false };
 Object.assign(state, { englishUnlocked: saved.englishUnlocked, englishIndex: 0, englishQuizIndex: 0, englishOrder: [], englishOptions: [], englishHeard: false, englishCorrect: false, englishSelected: null, englishFeedback: '' });
-Object.assign(state, { mixStyle: 'basic', nestTree: null, nestStage: 'guess', nestChoices: [], nestChosen: null, nestFeedback: '', nestFocus: '', nestPicker: null, nestHistory: [], nestUndo: [] });
+Object.assign(state, { mixStyle: 'basic', nestTree: null, nestStage: 'guess', nestWordBuild: null, nestFeedback: '', nestFocus: '', nestPicker: null, nestHistory: [], nestUndo: [] });
 let toastTimer;
 let lastFocusedElement;
 let englishListenRequest = null;
@@ -136,8 +137,8 @@ function updateIdentity() {
   document.title = `${playerCopy.title} · ${personalization.name ? playerCopy.subtitle : '看图猜名字'}`;
   $('#brand-title').textContent = playerCopy.title;
   $('#brand-subtitle').textContent = playerCopy.subtitle;
-  $('#help-intro').textContent = `每一轮先看图、听题，让${personalization.name || '小朋友'}自由说出想到的名字。准备好了，点“我猜好了，选一选”，从三个名字里选一个；选对后一起听讲解。`;
-  const description = `${personalization.name ? playerCopy.subtitle : '给每一个好奇的小朋友的动物小游戏'}。和猫、猫头鹰一起，听一听、猜一猜、自由拼，玩有趣的名字魔法。`;
+  $('#help-intro').textContent = `每一轮先看图、听题，让${personalization.name || '小朋友'}自由说出想到的名字。准备好了，点“我来拼名字”，用刚刚好的一组词块拼出答案；每块用一次，拼好后点“检查答案”，答对再听讲解。`;
+  const description = `${personalization.name ? playerCopy.subtitle : '给每一个好奇的小朋友的动物小游戏'}。和猫、猫头鹰、鹰一起，听一听、猜一猜、自由拼，玩有趣的名字魔法。`;
   for (const selector of ['meta[name="description"]', 'meta[property="og:description"]']) $(selector)?.setAttribute('content', description);
   for (const selector of ['meta[name="application-name"]', 'meta[name="apple-mobile-web-app-title"]', 'meta[property="og:title"]']) $(selector)?.setAttribute('content', playerCopy.title);
 }
@@ -209,11 +210,11 @@ function homeHTML() {
   return `<section class="home-screen screen-enter">
     <span class="eyebrow">${icon('sparkle')}${escapeHTML(playerCopy.eyebrow)}</span>
     <h1${[...personalization.name].length > 6 ? ' class="has-long-name"' : ''}><span class="player-title">${escapeHTML(personalization.name || '动物')}</span><em>猜猜猜</em></h1>
-    <p class="home-description">${escapeHTML(playerCopy.greeting)}<br>和猫、猫头鹰一起，玩名字魔法。</p>
-    <div class="intro-friends">
-      <div class="friend-card"><span class="friend-sticker">会喵喵叫的我</span>${art('cat', 'cat', '一只猫')}<div class="friend-name">猫<button type="button" data-action="speak" data-text="${SPEECH.cat}" aria-label="听一听猫的名字" title="听一听">${icon('sound')}</button></div></div>
-      <div class="friend-card"><span class="friend-sticker">圆圆眼睛的我</span>${art('owl', 'owl', '一只猫头鹰')}<div class="friend-name">猫头鹰<button type="button" data-action="speak" data-text="${SPEECH.owl}" aria-label="听一听猫头鹰的名字" title="听一听">${icon('sound')}</button></div></div>
-      <span class="between-friends" aria-hidden="true">?</span>
+    <p class="home-description">${escapeHTML(playerCopy.greeting)}<br>先认识猫、猫头鹰和鹰，再玩名字魔法。</p>
+    <div class="intro-friends intro-friends-three" aria-label="认识三位动物朋友">
+      <article class="friend-card"><div class="friend-portrait">${art('cat', 'cat', '一只猫')}</div><div class="friend-copy"><div class="friend-name"><button class="friend-name-button" type="button" data-action="speak" data-text="${SPEECH.cat}" aria-label="听一听猫的名字" title="听一听猫的名字"><span>猫</span>${icon('sound')}</button></div><div class="friend-features"><span>有胡须</span><span>长尾巴</span></div><p class="friend-fact">身上有毛，四只脚。</p></div></article>
+      <article class="friend-card"><div class="friend-portrait">${art('owl', 'owl', '一只猫头鹰')}</div><div class="friend-copy"><div class="friend-name"><button class="friend-name-button" type="button" data-action="speak" data-text="${SPEECH.owl}" aria-label="听一听猫头鹰的名字" title="听一听猫头鹰的名字"><span>猫头鹰</span>${icon('sound')}</button></div><div class="friend-features"><span>圆脸盘</span><span>大圆眼</span></div><p class="friend-fact">我是一种鸟。</p></div></article>
+      <article class="friend-card"><div class="friend-portrait">${art('eagle', 'eagle', '一只鹰')}</div><div class="friend-copy"><div class="friend-name"><button class="friend-name-button" type="button" data-action="speak" data-text="鹰" aria-label="听一听鹰的名字" title="听一听鹰的名字"><span>鹰</span>${icon('sound')}</button></div><div class="friend-features"><span>弯钩嘴</span><span>长翅羽</span></div><p class="friend-fact">我也是一种鸟。</p></div></article>
     </div>
     <div class="home-actions"><button class="primary-button" type="button" data-action="start">${icon('play', true)}${resume ? '继续猜一猜' : state.completed === LESSONS.length ? '再猜一遍' : '开始猜一猜'}</button><button class="secondary-button" type="button" data-action="mix">${icon('puzzle')}我想自己拼</button></div>
     <div class="play-note"><span>${icon('sound')}可以听名字</span><span>${icon('leaf')}${LESSONS.length} 轮慢慢玩</span></div>
@@ -222,9 +223,9 @@ function homeHTML() {
   </section>`;
 }
 function quizStepsHTML() {
-  const current = ['guess', 'hint', 'choices'].indexOf(state.quizStage);
-  return `<ol class="quiz-steps" aria-label="先猜一猜，需要时找线索，再选名字">${[
-    ['eye', '猜一猜'], ['bulb', '找线索'], ['check', '选名字'],
+  const current = ['guess', 'hint', 'build'].indexOf(state.quizStage);
+  return `<ol class="quiz-steps" aria-label="先猜一猜，需要时找线索，再拼名字">${[
+    ['eye', '猜一猜'], ['bulb', '找线索'], ['puzzle', '拼名字'],
   ].map(([symbol, label], index) => {
     const done = state.answered || (index < current && (index !== 1 || state.hintRequested));
     return `<li class="quiz-step ${!state.answered && index === current ? 'is-current' : done ? 'is-done' : ''}"${!state.answered && index === current ? ' aria-current="step"' : ''}><span class="quiz-step-icon">${icon(done ? 'check' : symbol)}</span><span>${label}</span></li>`;
@@ -239,7 +240,7 @@ function hintPartArt(id, part) {
 function hintGameHTML() {
   const done = state.hintStep === 'done';
   const part = state.hintStep;
-  const completionCue = LESSONS[state.round].sources ? QUIZ_SPEECH.sourceBothFound : QUIZ_SPEECH.bothFound;
+  const completionCue = LESSONS[state.round].sources ? QUIZ_SPEECH.sourceBothBuilt : QUIZ_SPEECH.bothBuilt;
   const cue = done ? completionCue : part === 'head' ? QUIZ_SPEECH.lookHead : QUIZ_SPEECH.lookBody;
   const title = done ? '头和身体，都找到啦！' : part === 'head' ? '找找头：和谁最像？' : '找找身体：和谁最像？';
   return `<section class="part-hint-game ${done ? 'is-complete' : ''}" aria-label="可选的找头和身体小游戏" data-hint-step="${part}">
@@ -247,7 +248,7 @@ function hintGameHTML() {
     <div class="part-hint-progress" aria-label="找找看进度"><span class="${part !== 'head' ? 'is-found' : ''}">${icon(part !== 'head' ? 'check' : 'eye')}找找头</span><span class="${done ? 'is-found' : ''}">${icon(done ? 'check' : 'eye')}找找身体</span></div>
     ${done ? `<p class="part-hint-complete" role="status" aria-live="polite">${escapeHTML(completionCue)}</p>` : `<div class="part-hint-cards" role="group" aria-label="选择最像的${part === 'head' ? '头' : '身体'}">${ids.map(id => `<button class="part-hint-card ${state.hintAttempt === id ? 'is-try' : ''}" type="button" data-action="hint-part" data-part-kind="${part}" data-animal="${id}" aria-label="选择${ANIMALS[id].name}的${part === 'head' ? '头' : '身体'}"><span class="part-hint-art ${part === 'body' ? 'is-body' : ''}">${hintPartArt(id, part)}</span><span>${ANIMALS[id].name}</span></button>`).join('')}</div>`}
     ${state.hintFeedback && !done ? `<p class="part-hint-feedback" role="status" aria-live="polite">${escapeHTML(state.hintFeedback)}</p>` : ''}
-    ${!done ? '<p class="part-hint-optional">也可以直接去选名字，不用全部找完。</p>' : ''}
+    ${!done ? '<p class="part-hint-optional">也可以直接去拼名字，随时回来找线索。</p>' : ''}
   </section>`;
 }
 function sourceStageHTML(q, focusedPart) {
@@ -257,32 +258,101 @@ function sourceStageHTML(q, focusedPart) {
     return `<div class="source-card source-for-${part}" data-source-id="${source.id}" data-source-round="${source.round}"><button class="source-card-select" type="button" data-action="source-part" data-source-part="${part}" aria-pressed="${focusedPart === part}" aria-label="点亮第${source.round}张取来的${label}"><span class="source-card-tag">第${source.round}张 · 取${label}</span>${art(source.head, source.body, `第${source.round}张：${source.name}，只取${label}`, 'source-animal')}<span class="source-card-name">${escapeHTML(source.name)}</span><span class="source-card-action">${icon('eye')}点亮${label}</span></button><button class="source-name-speaker" type="button" data-action="speak" data-text="${escapeHTML(source.name)}" aria-label="听第${source.round}张的名字：${escapeHTML(source.name)}">${icon('sound')}听来源名字</button></div>`;
   }).join('')}</div><p class="source-image-note">淡色部分留在原图，只取亮着的部分。</p><div class="source-result ${focusedPart ? `is-lit-${focusedPart}` : ''}" aria-label="取出的头和身体组成的结果"><p class="source-result-title">拼到一起 ↓</p>${art(q.head, q.body, '从两张来源图取来的一个头和一个身体', 'source-result-animal')}<div class="source-result-legend"><span>头来自第${q.sources.head.round}张</span><span>身体来自第${q.sources.body.round}张</span></div></div></div>`;
 }
+function wordBuilderHTML(builder, scope) {
+  if (!builder) return '';
+  const pronunciation = { '猫': 'māo', '猫头鹰': 'māo tóu yīng', '鹰': 'yīng', '头': 'tóu' };
+  const words = new Map(builder.bank.map(word => [word.id, word]));
+  const complete = canSubmit(builder);
+  const retry = scope === 'quiz' ? state.feedback : state.nestFeedback;
+  return `<section class="word-builder" data-word-scope="${scope}" aria-label="用词块拼出名字">
+    <div class="word-build-heading"><h2>我拼的名字</h2><p class="word-build-count" role="status" aria-live="polite">已拼 <strong>${builder.selected.length}</strong> / ${builder.bank.length} 块</p></div>
+    <div class="word-answer ${retry ? 'is-retry' : ''} ${complete ? 'is-full' : ''}" role="group" aria-label="已拼的词块，点一下可以退回">
+      ${builder.selected.length ? builder.selected.map((id, index) => `<button class="word-tile word-placed" type="button" data-action="word-return" data-scope="${scope}" data-word-id="${id}" aria-label="${escapeHTML(words.get(id).text)}，答案第${index + 1}块，点一下退回词库" title="点一下退回；左右方向键可调整位置"><span>${escapeHTML(words.get(id).text)}</span></button>`).join('') : `<p class="word-answer-empty">${icon('puzzle')}把下面的词块，按顺序放到这里</p>`}
+    </div>
+    <div class="word-edit-tools"><p>点答案里的词块，可以退回重排。</p><div><button class="text-button" type="button" data-action="word-undo" data-scope="${scope}"${builder.selected.length ? '' : ' disabled'}>撤回一块</button><button class="text-button" type="button" data-action="word-clear" data-scope="${scope}"${builder.selected.length ? '' : ' disabled'}>重新拼</button></div></div>
+    <div class="word-bank-heading"><h3>词块盒</h3><span>每块都用一次，刚刚好</span></div>
+    <div class="word-bank" role="group" aria-label="可用词块，共${builder.bank.length}块">
+      ${builder.bank.map((word, index) => { const used = builder.selected.includes(word.id); return `<button class="word-tile word-available ${used ? 'is-used' : ''}" type="button" data-action="word-pick" data-scope="${scope}" data-word-id="${word.id}" aria-label="${escapeHTML(word.text)}，词块第${index + 1}块，${used ? '已使用' : '放入答案'}"${used ? ' disabled' : ''}><span>${escapeHTML(word.text)}</span><small aria-hidden="true">${pronunciation[word.text]}</small></button>`; }).join('')}
+    </div>
+    <button class="primary-button word-submit" type="button" data-action="word-submit" data-scope="${scope}"${complete ? '' : ' disabled'}>${icon('check')}检查答案</button>
+    ${!complete ? `<p class="word-build-tip">${builder.selected.length ? `还剩 ${builder.bank.length - builder.selected.length} 块，接着拼吧。` : builder.bank.length === 1 ? '先用这一块，认识一位朋友。' : '先想好名字，再一块一块拼起来。'}</p>` : '<p class="word-build-tip">都放好啦！读一遍，再检查。</p>'}
+  </section>`;
+}
+function handleWordAction(action, button) {
+  const scope = button.dataset.scope;
+  const quiz = scope === 'quiz' && state.mode === 'quiz' && !state.answered && state.quizStage === 'build';
+  const nested = scope === 'nested' && state.mode === 'mix' && state.mixStyle === 'nested' && state.nestStage === 'build';
+  if (!quiz && !nested) return;
+  const key = quiz ? 'wordBuild' : 'nestWordBuild';
+  const feedbackKey = quiz ? 'feedback' : 'nestFeedback';
+  const builder = state[key];
+  if (!builder) return;
+  const id = button.dataset.wordId;
+  const word = builder.bank.find(item => item.id === id);
+  if (action === 'word-submit') {
+    if (!canSubmit(builder)) return;
+    stopSpeech();
+    const target = quiz ? LESSONS[state.round].answer : state.nestTree.name;
+    if (isWordAnswer(builder, target)) {
+      if (quiz) completeAnswer();
+      else {
+        state.nestStage = 'revealed'; state.nestFeedback = ''; render();
+        $('.revealed-name')?.focus({ preventScroll: true }); celebrate();
+        if (hasRecordedName(target)) say(target);
+      }
+    } else {
+      state[feedbackKey] = '词块都用上啦，再调整一下顺序。先想想谁提供头，再想想谁提供身体。';
+      render();
+      $(`[data-action="word-submit"][data-scope="${scope}"]`)?.focus({ preventScroll: true });
+      say(QUIZ_SPEECH.retryBuild);
+    }
+    return;
+  }
+  let next = builder;
+  if (action === 'word-pick') next = placeWord(builder, id);
+  else if (action === 'word-return') next = removeWord(builder, id);
+  else if (action === 'word-undo') next = removeWord(builder, builder.selected[builder.selected.length - 1]);
+  else if (action === 'word-clear') next = clearWords(builder);
+  else if (action === 'word-move') {
+    const delta = Number(button.dataset.delta);
+    if (delta === -1 || delta === 1) next = moveWord(builder, id, delta);
+  }
+  if (next === builder) return;
+  stopSpeech(); state[key] = next; state[feedbackKey] = ''; render();
+  const focus = action === 'word-move' ? `[data-action="word-return"][data-word-id="${id}"]`
+    : action === 'word-return' ? `[data-action="word-pick"][data-word-id="${id}"]`
+      : canSubmit(next) ? '[data-action="word-submit"]' : '[data-action="word-pick"]:not(:disabled)';
+  $(`.word-builder[data-word-scope="${scope}"] ${focus}`)?.focus({ preventScroll: true });
+  // Read only prepared root recordings. The connector 头 is shown with pinyin;
+  // a tile tap never falls through to an unavailable device speech engine.
+  if (action === 'word-pick' && word && hasRecordedName(word.text)) say(word.text);
+}
 function quizHTML() {
   const q = LESSONS[state.round];
-  // Answer choices do not exist in the DOM until an explicit request. The hint
-  // cards identify individual parts only; they never show the combined answer.
-  const choices = !state.answered && state.quizStage === 'choices' ? `<div class="choices" aria-label="选择一个名字">${q.choices.map((choice, index) => `<div class="choice-row ${state.chosen === index ? 'is-try' : ''}"><button class="choice-button" type="button" data-action="answer" data-choice="${index}"><span class="choice-index" aria-hidden="true">${String.fromCharCode(65 + index)}</span><span>${escapeHTML(choice)}</span></button><button class="choice-speaker" type="button" data-action="speak" data-text="${escapeHTML(choice)}" aria-label="听选项${String.fromCharCode(65 + index)}：${escapeHTML(choice)}" title="听这个名字">${icon('sound')}</button></div>`).join('')}</div>` : '';
+  // Roots are created and displayed only after the child requests the builder.
+  // Observation cards identify individual parts, never the complete answer.
+  const builder = !state.answered && state.quizStage === 'build' ? wordBuilderHTML(state.wordBuild, 'quiz') : '';
   const hint = !state.answered && state.quizStage === 'hint' ? `<aside class="observation-hint" aria-label="观察小线索"><div class="hint-heading"><span>${icon('bulb')}观察小线索</span><button class="icon-button" type="button" data-action="speak" data-text="${escapeHTML(q.hint)}" aria-label="再听一遍提示" title="听提示">${icon('sound')}</button></div><p tabindex="-1">${escapeHTML(q.hint)}</p></aside>` : '';
   const hintGame = !state.answered && state.quizStage === 'hint' ? hintGameHTML() : '';
-  const revealTitle = q.id === 'back-to-cat' ? '哈哈，是老朋友！' : '你发现啦！';
+  const revealTitle = q.id === 'back-to-cat' ? '哈哈，是老朋友！' : '拼对啦，你发现了！';
   const answer = state.answered ? `<div class="answer-reveal" role="status" aria-live="polite"><div class="feedback-title">${icon('star', true)}${revealTitle}</div><div class="answer-heading"><p class="revealed-name" tabindex="-1">${escapeHTML(q.answer)}</p><button class="icon-button" type="button" data-action="speak" data-text="${escapeHTML(q.answer)}" aria-label="听答案：${escapeHTML(q.answer)}" title="听答案">${icon('sound')}</button></div>${q.segments.length > 1 ? partsHTML(q.segments) : ''}<p class="explanation">${escapeHTML(q.explanation)}</p></div><button class="primary-button next-button" data-action="next" type="button">${state.round === LESSONS.length - 1 ? '收下我的小星星' : '看看下一位朋友'}${icon('sparkle')}</button>` : '';
   const actions = state.answered ? '' : state.quizStage === 'guess'
-    ? `<div class="guess-actions"><button class="primary-button choices-button" data-action="choices" type="button">${icon('check')}我猜好了，选一选</button><button class="secondary-button hint-button" data-action="hint" type="button">${icon('bulb')}给我一点提示</button></div>`
+    ? `<div class="guess-actions"><button class="primary-button build-button" data-action="build" type="button">${icon('puzzle')}我来拼名字</button><button class="secondary-button hint-button" data-action="hint" type="button">${icon('bulb')}给我一点提示</button></div>`
     : state.quizStage === 'hint'
-      ? `<div class="guess-actions"><button class="primary-button choices-button" data-action="choices" type="button">${icon('check')}给我选项，我来选</button></div>`
-      : `<div class="choice-help"><button class="text-button" data-action="hint" type="button">${icon('bulb')}${state.hintRequested ? '再看看提示' : '给我一点提示'}</button></div>`;
+      ? `<div class="guess-actions"><button class="primary-button build-button" data-action="build" type="button">${icon('puzzle')}${state.wordBuild?.selected.length ? '接着拼名字' : '给我词块，我来拼'}</button></div>`
+      : `<div class="word-hint-link"><button class="text-button" data-action="hint" type="button">${icon('bulb')}${state.hintRequested ? '再看看提示' : '给我一点提示'}</button></div>`;
   const focusedPart = state.sourceFocus || (!state.answered && state.quizStage === 'hint' && state.hintStep !== 'done' ? state.hintStep : '');
   const stageNote = focusedPart === 'head' ? '找找这个头，和哪位朋友最像？' : focusedPart === 'body' ? '再看看身体，和哪位朋友最像？' : '看一看，猜一猜，慢慢来。';
   return `<section class="screen-enter"><div class="topline">${modeTabs('quiz')}${progress()}</div>
     <div class="game-card"><div class="game-layout">
       ${q.sources ? sourceStageHTML(q, focusedPart) : `<div class="animal-stage ${focusedPart ? `quiz-animal-focus-${focusedPart}` : ''}"><span class="stage-label">${escapeHTML(q.phase)}</span><span class="stage-spark" aria-hidden="true">✧</span><span class="stage-spark second" aria-hidden="true">✦</span>${art(q.head, q.body, '请观察这位动物朋友的头和身体', 'animal-pop')}<span class="stage-footnote">${stageNote}</span></div>`}
-      <div class="question-panel progressive-question" data-quiz-stage="${state.answered ? 'revealed' : state.quizStage}">${quizStepsHTML()}<div class="question-head"><div><p class="question-kicker">${state.answered ? '选对啦，一起听讲解' : state.quizStage === 'guess' ? '先自己猜一猜' : state.quizStage === 'hint' ? '找找线索，再想一想' : '听听名字，再选一选'}</p><h1 tabindex="-1">${escapeHTML(q.question)}</h1></div><button type="button" class="icon-button" data-action="question" aria-label="听题目" title="听题目">${icon('sound')}</button></div>
-        ${!state.answered ? `<p class="question-instruction">${q.sources ? '先听两张来源卡的名字，这轮把完整名字接起来。' : state.quizStage === 'choices' ? '可以点小喇叭听名字，再选一个。' : state.quizStage === 'hint' ? '想直接选名字，也可以跳过找找看。' : '先说出你想到的名字，再去选一选。'}</p>` : ''}
-        ${hint}${choices}
-        ${!state.answered && state.feedback ? `<div class="feedback" role="status" aria-live="polite">${escapeHTML(state.feedback)}</div>` : ''}
+      <div class="question-panel progressive-question" data-quiz-stage="${state.answered ? 'revealed' : state.quizStage}">${quizStepsHTML()}<div class="question-head"><div><p class="question-kicker">${state.answered ? '拼对啦，一起听讲解' : state.quizStage === 'guess' ? '先自己猜一猜' : state.quizStage === 'hint' ? '找找线索，再想一想' : '把词块拼成名字'}</p><h1 tabindex="-1">${escapeHTML(q.question)}</h1></div><button type="button" class="icon-button" data-action="question" aria-label="听题目" title="听题目">${icon('sound')}</button></div>
+        ${!state.answered ? `<p class="question-instruction">${q.sources ? '先听两张来源卡的名字，这轮把完整名字接起来。' : state.quizStage === 'build' ? '词块数量刚刚好，按你想到的顺序拼起来。' : state.quizStage === 'hint' ? '想好就去拼名字，也可以先找找头和身体。' : '先说出你想到的名字，想好了再拿词块。'}</p>` : ''}
+        ${hint}${builder}
+        ${!state.answered && state.feedback ? `<div class="feedback word-feedback" role="status" aria-live="polite">${escapeHTML(state.feedback)}</div>` : ''}
         ${actions}${hintGame}${answer}
       </div>
-    </div></div><p class="under-card">${icon('leaf')}不用着急，换个想法再试试。</p>
+    </div></div><p class="under-card">${icon('leaf')}慢慢想，一块一块拼。</p>
   </section>`;
 }
 function partSelector(part, title) {
@@ -327,8 +397,8 @@ function setNestedTree(tree, { remember = true } = {}) {
     state.nestHistory = [state.nestTree, ...state.nestHistory.filter(node => node.key !== state.nestTree.key)].slice(0, 6);
   }
   state.nestTree = tree;
-  state.nestStage = 'guess'; state.nestChoices = nestedChoices(tree);
-  state.nestChosen = null; state.nestFeedback = ''; state.nestFocus = ''; state.nestPicker = null;
+  state.nestStage = 'guess'; state.nestWordBuild = null;
+  state.nestFeedback = ''; state.nestFocus = ''; state.nestPicker = null;
 }
 function nestedOriginHTML(node) {
   if (node.kind !== 'mix') return '';
@@ -360,16 +430,16 @@ function nestedChallengeHTML() {
   const tree = state.nestTree;
   const stage = state.nestStage;
   const revealed = stage === 'revealed';
-  const choices = stage === 'choices' ? `<div class="choices nested-choices" aria-label="选择一个完整名字">${state.nestChoices.map((choice, index) => `<div class="choice-row ${state.nestChosen === index ? 'is-try' : ''} ${hasRecordedName(choice) ? '' : 'without-speaker'}"><button class="choice-button" type="button" data-action="nest-answer" data-choice="${index}"><span class="choice-index" aria-hidden="true">${String.fromCharCode(65 + index)}</span><span>${escapeHTML(choice)}</span></button>${hasRecordedName(choice) ? `<button class="choice-speaker" type="button" data-action="nest-speak" data-text="${escapeHTML(choice)}" aria-label="听选项${String.fromCharCode(65 + index)}：${escapeHTML(choice)}">${icon('sound')}</button>` : ''}</div>`).join('')}</div>` : '';
+  const builder = stage === 'build' ? wordBuilderHTML(state.nestWordBuild, 'nested') : '';
   const hint = stage === 'hint' ? `<aside class="observation-hint nested-hint"><div class="hint-heading"><span>${icon('bulb')}把两个完整名字接起来</span></div><p tabindex="-1">先读绿色来源，再接一个“头”，最后读金色来源。</p><p>点来源卡，看看哪一部分被拿过来。来源本身的名字也要全部保留哦。</p></aside>` : '';
-  const answer = revealed ? `<div class="answer-reveal nested-answer" role="status" aria-live="polite"><div class="feedback-title">${icon('star', true)}绕过来啦，你选对了！</div><p class="revealed-name" tabindex="-1">${escapeHTML(tree.name)}</p>${nestedSpeaker(tree.name, '听完整名字')}<div class="nested-name-formula" aria-label="完整名字的两张来源"><span class="formula-head"><small>取头卡的完整名字</small>${escapeHTML(tree.headSource.name)}</span><b>＋ 头 ＋</b><span class="formula-body"><small>取身体卡的完整名字</small>${escapeHTML(tree.bodySource.name)}</span></div>${nestedOriginHTML(tree)}</div>` : '';
+  const answer = revealed ? `<div class="answer-reveal nested-answer" role="status" aria-live="polite"><div class="feedback-title">${icon('star', true)}绕过来啦，你拼对了！</div><p class="revealed-name" tabindex="-1">${escapeHTML(tree.name)}</p>${nestedSpeaker(tree.name, '听完整名字')}<div class="nested-name-formula" aria-label="完整名字的两张来源"><span class="formula-head"><small>取头卡的完整名字</small>${escapeHTML(tree.headSource.name)}</span><b>＋ 头 ＋</b><span class="formula-body"><small>取身体卡的完整名字</small>${escapeHTML(tree.bodySource.name)}</span></div>${nestedOriginHTML(tree)}</div>` : '';
   const actions = revealed ? `<button class="primary-button" type="button" data-action="nest-random">${icon('shuffle')}同样 ${tree.depth} 层，再猜一组</button>` : stage === 'guess'
-    ? `<div class="guess-actions"><button class="primary-button" type="button" data-action="nest-choices">${icon('check')}我猜好了，选一选</button><button class="secondary-button" type="button" data-action="nest-hint">${icon('bulb')}给我一点提示</button></div>`
-    : stage === 'hint' ? `<button class="primary-button" type="button" data-action="nest-choices">${icon('check')}给我选项，我来选</button>`
+    ? `<div class="guess-actions"><button class="primary-button" type="button" data-action="nest-build">${icon('puzzle')}我来拼名字</button><button class="secondary-button" type="button" data-action="nest-hint">${icon('bulb')}给我一点提示</button></div>`
+    : stage === 'hint' ? `<button class="primary-button" type="button" data-action="nest-build">${icon('puzzle')}${state.nestWordBuild?.selected.length ? '接着拼名字' : '给我词块，我来拼'}</button>`
       : `<button class="text-button" type="button" data-action="nest-hint">${icon('bulb')}再看看提示</button>`;
   const headIssue = compositionIssue(tree, tree.bodySource);
   const bodyIssue = compositionIssue(tree.headSource, tree);
-  return `<div class="nested-challenge" data-nest-stage="${stage}"><ol class="quiz-steps" aria-label="猜一猜，找线索，选名字">${['猜一猜', '找线索', '选名字'].map((label, index) => `<li class="quiz-step ${!revealed && index === ['guess', 'hint', 'choices'].indexOf(stage) ? 'is-current' : ''}"><span class="quiz-step-icon">${icon(['eye', 'bulb', 'check'][index])}</span><span>${label}</span></li>`).join('')}</ol><h2>${revealed ? '这个名字，你记住了吗？' : '它的完整名字是什么？'}</h2>${!revealed ? '<p class="question-instruction">先看两张来源卡，自己说一说。想好了再选名字。</p>' : ''}${hint}${choices}${state.nestFeedback ? `<p class="feedback" role="status" aria-live="polite">${escapeHTML(state.nestFeedback)}</p>` : ''}${answer}<div class="nested-guess-actions">${actions}</div><section class="nested-promote"><h3>把这个结果，再拿来拼</h3><div class="nested-promote-buttons"><button class="secondary-button" type="button" data-action="nest-promote" data-part="head"${headIssue ? ' disabled' : ''}>拿它的头，再套一层</button><button class="secondary-button" type="button" data-action="nest-promote" data-part="body"${bodyIssue ? ' disabled' : ''}>拿它的身体，再套一层</button></div><p>${headIssue && bodyIssue ? nestingLimitText(headIssue) : headIssue || bodyIssue ? '灰色按钮会让名字太长，换短一点的来源再试试。' : '把它放进选中的来源卡，另一张保持原样。'}</p></section></div>`;
+  return `<div class="nested-challenge" data-nest-stage="${stage}"><ol class="quiz-steps" aria-label="猜一猜，找线索，拼名字">${['猜一猜', '找线索', '拼名字'].map((label, index) => `<li class="quiz-step ${!revealed && index === ['guess', 'hint', 'build'].indexOf(stage) ? 'is-current' : ''}"><span class="quiz-step-icon">${icon(['eye', 'bulb', 'puzzle'][index])}</span><span>${label}</span></li>`).join('')}</ol><h2>${revealed ? '这个名字，你记住了吗？' : '它的完整名字是什么？'}</h2>${!revealed ? '<p class="question-instruction">先看两张来源卡，自己说一说。再把完整名字一块一块拼出来。</p>' : ''}${hint}${builder}${state.nestFeedback ? `<p class="feedback word-feedback" role="status" aria-live="polite">${escapeHTML(state.nestFeedback)}</p>` : ''}${answer}<div class="nested-guess-actions">${actions}</div><section class="nested-promote"><h3>把这个结果，再拿来拼</h3><div class="nested-promote-buttons"><button class="secondary-button" type="button" data-action="nest-promote" data-part="head"${headIssue ? ' disabled' : ''}>拿它的头，再套一层</button><button class="secondary-button" type="button" data-action="nest-promote" data-part="body"${bodyIssue ? ' disabled' : ''}>拿它的身体，再套一层</button></div><p>${headIssue && bodyIssue ? nestingLimitText(headIssue) : headIssue || bodyIssue ? '灰色按钮会让名字太长，换短一点的来源再试试。' : '把它放进选中的来源卡，另一张保持原样。'}</p></section></div>`;
 }
 function nestedMixHTML() {
   if (!state.nestTree) setNestedTree(randomComposition(2), { remember: false });
@@ -401,22 +471,13 @@ function handleNestedAction(action, button) {
     if (state.nestStage === 'revealed') return;
     stopSpeech(); state.nestStage = 'hint'; state.nestFeedback = ''; render(); $('.nested-hint p')?.focus({ preventScroll: true }); return;
   }
-  if (action === 'nest-choices') {
-    if (state.nestStage === 'revealed') return;
-    stopSpeech(); state.nestStage = 'choices'; state.nestChosen = null; state.nestFeedback = ''; render(); $('[data-action="nest-answer"]')?.focus({ preventScroll: true }); return;
-  }
-  if (action === 'nest-answer') {
-    const index = Number(button.dataset.choice);
-    if (state.nestStage !== 'choices' || !Number.isInteger(index) || index < 0 || index >= state.nestChoices.length) return;
-    stopSpeech(); state.nestChosen = index;
-    if (state.nestChoices[index] === tree.name) {
-      state.nestStage = 'revealed'; state.nestFeedback = ''; render(); $('.revealed-name')?.focus({ preventScroll: true }); celebrate();
-      if (hasRecordedName(tree.name)) say(tree.name);
-    } else {
-      state.nestFeedback = '再看看两张来源卡：两个完整名字，都要保留哦。'; render();
-      $(`[data-action="nest-answer"][data-choice="${index}"]`)?.focus({ preventScroll: true });
-    }
-    return;
+  if (action === 'nest-build') {
+    if (state.nestStage === 'revealed' || state.nestStage === 'build') return;
+    stopSpeech();
+    if (!state.nestWordBuild) state.nestWordBuild = createWordBuilder(nestedRoots(tree));
+    state.nestStage = 'build'; state.nestFeedback = ''; render();
+    $('[data-action="word-pick"]:not(:disabled)')?.focus({ preventScroll: true });
+    say(SPEECH.build); return;
   }
   let next;
   let focusSelector = `[data-action="${action}"]`;
@@ -513,25 +574,25 @@ function prepareCurrentSpeech() {
   let lines = [];
   if (state.mode === 'home') {
     const nextRound = state.completed < LESSONS.length ? state.completed : 0;
-    lines = [SPEECH.welcome, SPEECH.test, SPEECH.cat, SPEECH.owl, LESSONS[nextRound].speech];
+    lines = [SPEECH.welcome, SPEECH.test, SPEECH.cat, SPEECH.owl, '鹰', LESSONS[nextRound].speech];
   } else if (state.mode === 'quiz') {
     const q = LESSONS[state.round];
     if (state.answered) {
       lines = [q.explanation, q.answer, LESSONS[state.round + 1]?.speech || SPEECH.finish];
-    } else if (state.quizStage === 'choices') {
-      lines = [...q.choices, q.explanation, QUIZ_SPEECH.retryChoice, q.hint];
+    } else if (state.quizStage === 'build') {
+      lines = [...new Set((state.wordBuild?.bank || []).map(word => word.text).filter(hasRecordedName)), q.explanation, QUIZ_SPEECH.retryBuild, q.hint];
     } else if (state.quizStage === 'hint') {
-      const doneCue = q.sources ? QUIZ_SPEECH.sourceBothFound : QUIZ_SPEECH.bothFound;
-      lines = [q.hint, SPEECH.choices, state.hintStep === 'head' ? QUIZ_SPEECH.lookHead : state.hintStep === 'body' ? QUIZ_SPEECH.lookBody : doneCue];
+      const doneCue = q.sources ? QUIZ_SPEECH.sourceBothBuilt : QUIZ_SPEECH.bothBuilt;
+      lines = [q.hint, SPEECH.build, state.hintStep === 'head' ? QUIZ_SPEECH.lookHead : state.hintStep === 'body' ? QUIZ_SPEECH.lookBody : doneCue];
       lines.push(...(state.hintStep === 'head' ? [QUIZ_SPEECH.headFound, QUIZ_SPEECH.retryHead, QUIZ_SPEECH.lookBody, doneCue, QUIZ_SPEECH.retryBody] : [doneCue, QUIZ_SPEECH.retryBody]));
     } else {
-      lines = [q.speech, q.hint, SPEECH.choices, QUIZ_SPEECH.lookHead];
+      lines = [q.speech, q.hint, SPEECH.build, QUIZ_SPEECH.lookHead];
     }
     if (q.sources) lines.push(q.sources.head.name, q.sources.body.name, QUIZ_SPEECH.sourceHead, QUIZ_SPEECH.sourceBody);
   } else if (state.mode === 'mix') {
     if (state.mixStyle === 'nested' && state.nestTree) {
       lines = [state.nestTree.headSource.name, state.nestTree.bodySource.name, QUIZ_SPEECH.sourceHead, QUIZ_SPEECH.sourceBody];
-      if (state.nestStage === 'choices') lines.push(...state.nestChoices);
+      if (state.nestStage === 'build' && state.nestWordBuild) lines.push(...state.nestWordBuild.bank.map(word => word.text), SPEECH.build, QUIZ_SPEECH.retryBuild);
       if (state.nestStage === 'revealed') lines.push(state.nestTree.name);
       lines = lines.filter(hasRecordedName);
     } else lines = [SPEECH.mix, makeName(state.head, state.body, { literal: state.literal }), explainMix(state.head, state.body, { literal: state.literal })];
@@ -556,7 +617,7 @@ function render({ focus = false, scroll = false } = {}) {
   if (focus) $('main h1')?.focus({ preventScroll: true });
   if (scroll) window.scrollTo({ top: 0, behavior: 'instant' });
 }
-function resetRound() { state.answered = false; state.chosen = null; state.feedback = ''; state.quizStage = 'guess'; state.hintRequested = false; state.hintStep = 'head'; state.hintAttempt = null; state.hintFeedback = ''; state.sourceFocus = ''; }
+function resetRound() { state.answered = false; state.wordBuild = null; state.feedback = ''; state.quizStage = 'guess'; state.hintRequested = false; state.hintStep = 'head'; state.hintAttempt = null; state.hintFeedback = ''; state.sourceFocus = ''; }
 function start(restart = false) {
   stopSpeech();
   if (restart || state.completed === LESSONS.length) { state.completed = 0; state.round = 0; saveProgress(); }
@@ -572,12 +633,12 @@ function celebrate() {
   host.innerHTML = Array.from({ length: 18 }, (_, i) => `<i class="confetti" style="--x:${Math.round((Math.random() - .5) * 520)}px;--y:${Math.round(70 + Math.random() * 270)}px;--rotation:${Math.round(Math.random() * 500 - 250)}deg;--color:${['#f1c44e','#7cbd9b','#e69a85','#8fbbce'][i % 4]}"></i>`).join('');
   setTimeout(() => { host.innerHTML = ''; }, 1150);
 }
-function completeAnswer(chosen) {
-  if (state.mode !== 'quiz' || state.answered || state.quizStage !== 'choices') return;
+function completeAnswer() {
+  if (state.mode !== 'quiz' || state.answered || state.quizStage !== 'build') return;
   const q = LESSONS[state.round];
-  if (!Number.isInteger(chosen) || q.choices[chosen] !== q.answer) return;
+  if (!isWordAnswer(state.wordBuild, q.answer)) return;
   state.answered = true;
-  state.chosen = chosen;
+  state.feedback = '';
   state.completed = Math.max(state.completed, state.round + 1);
   if (state.completed === LESSONS.length) state.englishUnlocked = true;
   saveProgress();
@@ -645,6 +706,7 @@ app.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button || button.disabled) return;
   const action = button.dataset.action;
+  if (action.startsWith('word-')) { handleWordAction(action, button); return; }
   if (action === 'mix-style') {
     if (state.mode !== 'mix' || !['basic', 'nested'].includes(button.dataset.style)) return;
     stopSpeech(); state.mixStyle = button.dataset.style;
@@ -747,36 +809,24 @@ app.addEventListener('click', event => {
     if (correct) {
       state.hintAttempt = null;
       state.hintStep = partKind === 'head' ? 'body' : 'done';
-      state.hintFeedback = partKind === 'head' ? QUIZ_SPEECH.headFound : LESSONS[state.round].sources ? QUIZ_SPEECH.sourceBothFound : QUIZ_SPEECH.bothFound;
+      state.hintFeedback = partKind === 'head' ? QUIZ_SPEECH.headFound : LESSONS[state.round].sources ? QUIZ_SPEECH.sourceBothBuilt : QUIZ_SPEECH.bothBuilt;
     } else {
       state.hintAttempt = animal;
       state.hintFeedback = partKind === 'head' ? QUIZ_SPEECH.retryHead : QUIZ_SPEECH.retryBody;
     }
     render();
-    if (correct) $(state.hintStep === 'done' ? '.choices-button' : '.part-hint-heading h2')?.focus({ preventScroll: true });
+    if (correct) $(state.hintStep === 'done' ? '.build-button' : '.part-hint-heading h2')?.focus({ preventScroll: true });
     else $(`[data-action="hint-part"][data-animal="${animal}"]`)?.focus({ preventScroll: true });
     say(state.hintFeedback);
     return;
   }
-  if (action === 'choices') {
-    if (state.mode !== 'quiz' || state.answered || state.quizStage === 'choices') return;
-    state.quizStage = 'choices'; state.feedback = ''; state.chosen = null; render();
-    $('[data-action="answer"]')?.focus({ preventScroll: true });
-    say(SPEECH.choices); return;
-  }
-  if (action === 'answer') {
-    if (state.answered || state.mode !== 'quiz' || state.quizStage !== 'choices') return;
-    const index = Number(button.dataset.choice);
-    if (!Number.isInteger(index) || index < 0 || index >= LESSONS[state.round].choices.length) return;
-    if (LESSONS[state.round].choices[index] === LESSONS[state.round].answer) completeAnswer(index);
-    else {
-      state.chosen = index;
-      state.feedback = QUIZ_SPEECH.retryChoice;
-      render();
-      $(`[data-choice="${index}"]`)?.focus({ preventScroll: true });
-      say(state.feedback);
-    }
-    return;
+  if (action === 'build') {
+    if (state.mode !== 'quiz' || state.answered || state.quizStage === 'build') return;
+    stopSpeech();
+    if (!state.wordBuild) state.wordBuild = createWordBuilder(lessonRoots(LESSONS[state.round]));
+    state.quizStage = 'build'; state.feedback = ''; render();
+    $('[data-action="word-pick"]:not(:disabled)')?.focus({ preventScroll: true });
+    say(SPEECH.build); return;
   }
   if (action === 'next') {
     if (!state.answered) return;
@@ -805,6 +855,13 @@ app.addEventListener('click', event => {
   if (action === 'bonus-next') { stopSpeech(); state.bonus = Math.min(state.bonus + 1, BONUS.length - 1); render({ focus: true, scroll: true }); return; }
   if (action === 'bonus-speak') { say(bonusSpeech(BONUS[state.bonus]), { force: true, slow: true }); return; }
   if (action === 'finish') { stopSpeech(); state.mode = 'finish'; render({ focus: true, scroll: true }); }
+});
+app.addEventListener('keydown', event => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  const button = event.target.closest('button[data-action="word-return"]');
+  if (!button) return;
+  event.preventDefault();
+  handleWordAction('word-move', { dataset: { ...button.dataset, delta: event.key === 'ArrowLeft' ? '-1' : '1' } });
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopSpeech(); });
 window.addEventListener('pagehide', stopSpeech);

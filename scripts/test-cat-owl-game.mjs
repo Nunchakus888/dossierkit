@@ -21,8 +21,8 @@ const requestedRoot = args.length ? resolve(args[1]) : fileURLToPath(new URL('..
 const gameRoot = [requestedRoot, join(requestedRoot, 'dist'), join(requestedRoot, 'public/play/cat-owl')]
   .find(candidate => existsSync(join(candidate, 'app.js')) && existsSync(join(candidate, 'game-data.js')));
 if (!gameRoot) throw new Error('Cannot find app.js and game-data.js under the requested root, dist, or public/play/cat-owl.');
-const [animals, data, voice, manifest, english, englishManifest, nested, personalizationModule] = await Promise.all(
-  ['animals.js', 'game-data.js', 'voice-lines.js', 'voice-manifest.js', 'english-data.js', 'english-voice-manifest.js', 'nested-mix.js', 'personalization.js'].map(file => import(pathToFileURL(join(gameRoot, file)).href)),
+const [animals, data, voice, manifest, english, englishManifest, nested, personalizationModule, wordModule] = await Promise.all(
+  ['animals.js', 'game-data.js', 'voice-lines.js', 'voice-manifest.js', 'english-data.js', 'english-voice-manifest.js', 'nested-mix.js', 'personalization.js', 'word-builder.js'].map(file => import(pathToFileURL(join(gameRoot, file)).href)),
 );
 const { animalSVG } = animals;
 const { ANIMALS, LESSONS, BONUS, makeName, explainMix } = data;
@@ -31,6 +31,7 @@ const { VOICE_MANIFEST } = manifest;
 const { ENGLISH_WORDS, englishSpeechLines } = english;
 const { ENGLISH_VOICE_MANIFEST } = englishManifest;
 const { MAX_NESTING, MAX_NAME_LENGTH, baseAnimal, compose, randomComposition, starterSources, visibleSignature } = nested;
+const { ROOT_WORDS, lessonRoots, nestedRoots, assembledName, canSubmit } = wordModule;
 assert.equal(LESSONS.length, 12);
 assert.equal(LESSONS[8].answer, '猫头鹰头猫头鹰');
 assert.equal(LESSONS[9].id, 'back-to-cat');
@@ -60,7 +61,7 @@ function element(selector) {
   return elements.get(selector);
 }
 const context = vm.createContext({
-  ANIMALS, LESSONS, BONUS, animalSVG, makeName, explainMix, SPEECH, RECORDED_GREETINGS, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech, VOICE_MANIFEST, ENGLISH_WORDS, englishSpeechLines, ENGLISH_VOICE_MANIFEST, ...nested, ...personalizationModule,
+  ANIMALS, LESSONS, BONUS, animalSVG, makeName, explainMix, SPEECH, RECORDED_GREETINGS, QUIZ_SPEECH: VOICE_QUIZ_SPEECH, bonusSpeech, VOICE_MANIFEST, ENGLISH_WORDS, englishSpeechLines, ENGLISH_VOICE_MANIFEST, ...nested, ...personalizationModule, ...wordModule,
   createNarrator: ({ onState }) => { playbackState = onState; return {
     stop() {}, retry() {}, prepare(lines) { prepared.push([...lines]); return Promise.resolve(); }, speak(text, options) { spoken.push({ text, options }); },
     info: () => ({ recordings: 1, voiceName: 'Test voice', deviceVoice: null }),
@@ -82,53 +83,155 @@ const { state, resetRound, quizHTML, mixHTML, homeHTML, finishHTML, completeAnsw
 const click = (action, extra = {}) => elements.get('#app').listeners.click({ target: { closest: () => ({ disabled: false, dataset: { action, ...extra } }) } });
 const count = (html, action) => [...html.matchAll(new RegExp(`data-action="${action}"`, 'g'))].length;
 const noReveal = html => { assert.equal(count(html, 'reveal'), 0); assert.ok(!html.includes('class="answer-reveal"')); assert.equal(count(html, 'next'), 0); };
-const noAnswers = html => { noReveal(html); assert.equal(count(html, 'answer'), 0); };
+const noAnswers = html => {
+  noReveal(html);
+  assert.equal(count(html, 'answer'), 0, 'whole-name multiple-choice controls are retired');
+  assert.equal(count(html, 'word-pick'), 0, 'root words wait for an explicit request');
+  assert.equal(count(html, 'word-submit'), 0);
+};
+const builderFor = scope => scope === 'quiz' ? state.wordBuild : state.nestWordBuild;
+const wordClick = (action, scope, wordId) => click(action, { scope, ...(wordId === undefined ? {} : { wordId }) });
+function selectWords(scope, words) {
+  for (const text of words) {
+    const builder = builderFor(scope);
+    const word = builder.bank.find(item => item.text === text && !builder.selected.includes(item.id));
+    assert.ok(word, `missing required root occurrence ${text}`);
+    wordClick('word-pick', scope, word.id);
+  }
+}
+function assertExactBank(scope, expected) {
+  const builder = builderFor(scope);
+  assert.ok(builder);
+  assert.deepEqual(builder.bank.map(word => word.text).sort(), [...expected].sort(), 'the bank contains exactly the required root occurrences');
+  assert.equal(new Set(builder.bank.map(word => word.id)).size, expected.length, 'duplicate root words keep independent identities');
+  assert.ok(builder.bank.every(word => ROOT_WORDS.includes(word.text)));
+}
+function wrongOrder(words) {
+  const wrong = [...words];
+  const other = wrong.findIndex(word => word !== wrong[0]);
+  if (other < 0) return null;
+  [wrong[0], wrong[other]] = [wrong[other], wrong[0]];
+  assert.notEqual(wrong.join(''), words.join(''));
+  return wrong;
+}
+function solveQuiz() {
+  click('build');
+  wordClick('word-clear', 'quiz');
+  selectWords('quiz', lessonRoots(LESSONS[state.round]));
+  wordClick('word-submit', 'quiz');
+  assert.equal(state.answered, true);
+}
 let checks = 0;
 
 for (let round = 0; round < LESSONS.length; round++) {
   state.mode = 'quiz'; state.round = round; state.completed = 0; state.sound = true; resetRound();
   const question = LESSONS[round];
-  const correct = question.choices.indexOf(question.answer);
+  const expected = lessonRoots(question);
   const before = spoken.length;
   let html = quizHTML();
   noAnswers(html);
-  assert.equal(count(html, 'choices'), 1);
+  assert.equal(state.wordBuild, null, 'a question does not even allocate its bank before the request');
+  assert.equal(count(html, 'build'), 1);
   assert.equal(count(html, 'hint'), 1);
-  assert.ok(html.includes('我猜好了，选一选'));
   assert.ok(html.includes('class="quiz-step is-current" aria-current="step"'));
-  completeAnswer(correct);
-  click('reveal');
-  click('answer', { choice: String(correct) });
-  assert.equal(state.answered, false, 'a hidden or legacy action cannot complete the question');
+  completeAnswer();
+  for (const action of ['reveal', 'choices', 'answer']) click(action, { choice: '0' });
+  wordClick('word-submit', 'quiz');
+  wordClick('word-pick', 'quiz', 'w0');
+  assert.equal(state.answered, false, 'hidden and legacy controls cannot complete a question');
   assert.equal(state.completed, 0);
-  click('choices');
+  assert.equal(state.wordBuild, null);
+  click('build');
   html = quizHTML();
-  assert.equal(count(html, 'answer'), 3);
+  assert.equal(state.quizStage, 'build');
+  assertExactBank('quiz', expected);
+  assert.equal(count(html, 'word-pick'), expected.length);
+  assert.equal(count(html, 'answer'), 0);
   noReveal(html);
-  assert.ok(!html.includes('observation-hint'), 'direct choice does not open the hint automatically');
+  assert.ok(!html.includes('observation-hint'), 'opening word building does not reveal the hint');
   assert.ok(!html.includes('part-hint-game'));
-  const wrong = (correct + 1) % 3;
-  click('answer', { choice: String(wrong) });
+  assert.equal(state.wordBuild.selected.length, 0);
+  wordClick('word-submit', 'quiz');
+  completeAnswer();
+  assert.equal(state.answered, false, 'an incomplete answer cannot pass even through a forged submit');
+  const first = state.wordBuild.bank.find(word => word.text === expected[0]);
+  const beforeWrongScope = JSON.stringify(state.wordBuild);
+  wordClick('word-pick', 'nested', first.id);
+  assert.equal(JSON.stringify(state.wordBuild), beforeWrongScope, 'a nested control cannot edit the main answer');
+  wordClick('word-pick', 'quiz', first.id);
+  assert.equal(state.wordBuild.selected.length, 1);
+  wordClick('word-pick', 'quiz', first.id);
+  assert.equal(state.wordBuild.selected.length, 1, 'double tapping a root cannot use it twice');
+  wordClick('word-pick', 'quiz', 'unknown-root');
+  assert.equal(state.wordBuild.selected.length, 1);
+  assert.equal(state.answered, false, 'the last tile never auto-submits');
+  wordClick('word-return', 'quiz', first.id);
+  assert.equal(state.wordBuild.selected.length, 0, 'a selected root can be returned to the bank');
+  wordClick('word-return', 'quiz', first.id);
+  assert.equal(state.wordBuild.selected.length, 0);
+  const wrong = wrongOrder(expected);
+  if (wrong) {
+    selectWords('quiz', wrong);
+    assert.equal(canSubmit(state.wordBuild), true);
+    wordClick('word-submit', 'quiz');
+    assert.equal(state.answered, false);
+    assert.equal(state.completed, 0);
+    assert.ok(state.feedback);
+    assert.equal(state.wordBuild.selected.length, expected.length, 'a wrong order stays editable');
+    assert.equal(assembledName(state.wordBuild), wrong.join(''));
+    noReveal(quizHTML());
+    wordClick('word-undo', 'quiz');
+    assert.equal(state.wordBuild.selected.length, expected.length - 1);
+    wordClick('word-submit', 'quiz');
+    assert.equal(state.answered, false);
+    wordClick('word-clear', 'quiz');
+    assert.equal(state.wordBuild.selected.length, 0);
+  }
+  assert.ok(!spoken.slice(before).some(entry => entry.text === question.explanation), 'no explanation before a correct submit');
+  selectWords('quiz', expected);
   assert.equal(state.answered, false);
   assert.equal(state.completed, 0);
-  assert.equal(count(quizHTML(), 'answer'), 3);
-  assert.equal(state.feedback, QUIZ_SPEECH.retryChoice);
-  assert.ok(!spoken.slice(before).some(entry => entry.text === question.answer || entry.text === question.explanation));
-  click('answer', { choice: String(correct) });
+  wordClick('word-submit', 'quiz');
   html = quizHTML();
   assert.equal(state.answered, true);
   assert.equal(state.completed, round + 1);
   assert.ok(html.includes('class="answer-reveal"'));
   assert.equal(count(html, 'next'), 1);
-  assert.equal(count(html, 'answer'), 0);
+  assert.equal(count(html, 'word-pick'), 0);
   assert.equal(spoken.at(-1).text, question.explanation);
   const played = spoken.length;
-  click('answer', { choice: String(correct) });
-  assert.equal(spoken.length, played, 'a repeated tap cannot complete twice');
+  const savedAfterSolve = saved.length;
+  for (const action of ['word-submit', 'word-clear', 'word-undo', 'word-pick']) wordClick(action, 'quiz', first.id);
+  assert.equal(spoken.length, played, 'duplicate events cannot complete or narrate twice');
+  assert.equal(saved.length, savedAfterSolve);
   checks++;
 }
 
-// Exercise optional part finding for every source combination present in the lessons.
+// Keyboard reordering edits existing roots without losing/duplicating them or
+// submitting. Returning a root provides the equivalent touch interaction.
+state.mode = 'quiz'; state.round = 4; state.completed = 0; resetRound();
+click('build');
+selectWords('quiz', lessonRoots(LESSONS[4]));
+const orderedIds = [...state.wordBuild.selected];
+const orderedBank = state.wordBuild.bank;
+let preventedMove = false;
+const arrow = key => element('#app').listeners.keydown({
+  key, preventDefault() { preventedMove = true; },
+  target: { closest: () => ({ dataset: { action: 'word-return', scope: 'quiz', wordId: orderedIds[0] } }) },
+});
+arrow('ArrowRight');
+assert.equal(preventedMove, true);
+assert.deepEqual([...state.wordBuild.selected], [orderedIds[1], orderedIds[0], orderedIds[2]]);
+assert.equal(state.wordBuild.bank, orderedBank);
+assert.equal(state.answered, false);
+arrow('ArrowLeft');
+assert.deepEqual([...state.wordBuild.selected], orderedIds);
+arrow('ArrowLeft');
+assert.deepEqual([...state.wordBuild.selected], orderedIds, 'moving beyond the first slot is a no-op');
+click('word-move', { scope: 'quiz', wordId: orderedIds[0], delta: '2' });
+assert.deepEqual([...state.wordBuild.selected], orderedIds, 'forged multi-slot movements are rejected');
+
+// Optional observation still helps identify parts without building the answer.
 for (let round = 0; round < LESSONS.length; round++) {
   state.mode = 'quiz'; state.round = round; state.completed = 0; resetRound();
   const question = LESSONS[round];
@@ -139,8 +242,8 @@ for (let round = 0; round < LESSONS.length; round++) {
   noAnswers(html);
   assert.equal(state.hintRequested, true);
   assert.equal(count(html, 'hint-part'), 3);
-  assert.ok(html.includes('给我选项，我来选'));
-  assert.ok(html.indexOf('data-action="choices"') < html.indexOf('part-hint-game'), 'optional game follows an immediately available choices button');
+  assert.equal(count(html, 'build'), 1);
+  assert.ok(html.indexOf('data-action="build"') < html.indexOf('part-hint-game'), 'optional part finding follows an available build control');
   assert.ok(html.includes(question.sources ? 'is-lit-head' : 'quiz-animal-focus-head'));
   const wrongHead = Object.keys(ANIMALS).find(id => id !== question.head);
   click('hint-part', { partKind: 'head', animal: wrongHead });
@@ -155,7 +258,7 @@ for (let round = 0; round < LESSONS.length; round++) {
   assert.ok(html.includes(question.sources ? 'is-lit-body' : 'quiz-animal-focus-body'));
   assert.ok(html.includes('part-hint-art is-body'));
   click('hint-part', { partKind: 'head', animal: question.head });
-  assert.equal(state.hintStep, 'body', 'stale head card events cannot select the body');
+  assert.equal(state.hintStep, 'body', 'stale head events cannot select the body');
   const wrongBody = Object.keys(ANIMALS).find(id => id !== question.body);
   click('hint-part', { partKind: 'body', animal: wrongBody });
   assert.equal(state.hintStep, 'body');
@@ -165,50 +268,57 @@ for (let round = 0; round < LESSONS.length; round++) {
   noAnswers(html);
   assert.equal(state.hintStep, 'done');
   assert.equal(count(html, 'hint-part'), 0);
-  assert.ok(html.includes(question.sources ? QUIZ_SPEECH.sourceBothFound : QUIZ_SPEECH.bothFound));
+  assert.ok(html.includes(question.sources ? QUIZ_SPEECH.sourceBothBuilt : QUIZ_SPEECH.bothBuilt));
   assert.equal(state.answered, false);
   assert.equal(state.completed, 0);
-  assert.equal(saved.length, beforeSaved, 'part finding does not award progress');
+  assert.equal(saved.length, beforeSaved, 'finding parts never awards progress');
   assert.ok(!spoken.slice(before).some(entry => entry.text === question.answer || entry.text === question.explanation));
-  if (question.answer.length > 3) assert.ok(!html.includes(question.answer), 'a completed hint never contains the full mixed answer');
-  click('choices');
-  assert.equal(count(quizHTML(), 'answer'), 3);
+  if (question.answer.length > 3) assert.ok(!html.includes(question.answer), 'a solved clue never gives the complete mixed name');
+  click('build');
+  const builder = state.wordBuild;
+  wordClick('word-pick', 'quiz', builder.bank[0].id);
+  const beforeHintAgain = JSON.stringify(state.wordBuild);
   click('hint');
   noAnswers(quizHTML());
-  assert.equal(state.hintStep, 'done', 'returning to the clue preserves solved parts');
-  click('choices');
-  click('answer', { choice: String(question.choices.indexOf(question.answer)) });
+  assert.equal(state.hintStep, 'done');
+  click('build');
+  assert.equal(JSON.stringify(state.wordBuild), beforeHintAgain, 'visiting a hint preserves the bank and current answer');
+  solveQuiz();
   click('next');
   if (round < LESSONS.length - 1) {
     assert.equal(state.round, round + 1);
     assert.equal(state.hintStep, 'head');
     assert.equal(state.hintRequested, false);
     assert.equal(state.hintFeedback, '');
+    assert.equal(state.wordBuild, null, 'the next round has no stale roots');
     noAnswers(quizHTML());
   } else assert.equal(state.mode, 'finish');
   checks++;
 }
 
-// Hints are optional both before and during the part-identification game.
+// Hints remain optional both before and during part finding.
 state.mode = 'quiz'; state.round = 4; state.completed = 0; resetRound();
-click('hint');
-click('choices');
+click('hint'); click('build');
 assert.equal(state.hintStep, 'head');
-assert.equal(count(quizHTML(), 'answer'), 3);
+assertExactBank('quiz', lessonRoots(LESSONS[4]));
 click('hint');
 click('hint-part', { partKind: 'head', animal: 'cat' });
-click('choices');
+click('build');
 assert.equal(state.hintStep, 'body');
-assert.equal(count(quizHTML(), 'answer'), 3);
 click('hint');
 noAnswers(quizHTML());
-assert.equal(state.hintStep, 'body');
-completeAnswer(null);
+completeAnswer();
 assert.equal(state.answered, false);
 checks++;
 
 assert.ok(homeHTML().includes('<span class="player-title">动物</span><em>猜猜猜</em>'));
 assert.ok(!homeHTML().includes('米奇'));
+for (const id of Object.keys(ANIMALS)) {
+  assert.ok(homeHTML().includes(`data-head="${id}" data-body="${id}"`), 'all three real animals appear on the home screen');
+  assert.ok(homeHTML().includes(`aria-label="听一听${ANIMALS[id].name}的名字"`));
+}
+assert.equal(count(homeHTML(), 'speak'), 3);
+assert.ok(Object.hasOwn(VOICE_MANIFEST.clips, '鹰'));
 for (const head of Object.keys(ANIMALS)) for (const body of Object.keys(ANIMALS)) {
   state.mode = 'mix'; state.head = head; state.body = body;
   const html = mixHTML();
@@ -217,8 +327,8 @@ for (const head of Object.keys(ANIMALS)) for (const body of Object.keys(ANIMALS)
   assert.equal(count(html, 'mix-speak'), 1);
   checks++;
 }
-console.log(`Passed ${checks} interaction paths: all 12 direct choices, all 12 full hint games, optional skips/resume, and all 9 mixer combinations.`);
-console.log('Confirmed: no reveal action; no final answer buttons before a request; no answer/explanation speech before a correct choice; no progress awarded by clues; next round resets clues; branding intact.');
+console.log(`Passed ${checks} paths: 12 exact-root answers, 12 optional hint flows, skip/resume, and 9 basic mixer combinations.`);
+console.log('Confirmed: no bank before an explicit request, no premature reveal, single-use repeated roots, edit/undo/clear, explicit submit, wrong-order retry, and three homepage animals.');
 
 for (const round of [10, 11]) {
   state.mode = 'quiz'; state.round = round; state.completed = 10; resetRound();
@@ -230,7 +340,7 @@ for (const round of [10, 11]) {
     assert.equal(q[part], source[part]);
   }
   assert.equal(q.answer, q.sources.head.name + '头' + q.sources.body.name);
-  assert.equal(new Set(q.choices).size, 3);
+  assert.equal(lessonRoots(q).length, 7, 'source names preserve semantic roots across joining boundaries');
   let html = quizHTML();
   noAnswers(html);
   assert.ok(!html.includes(q.answer));
@@ -242,30 +352,33 @@ for (const round of [10, 11]) {
   assert.ok(result.includes(`data-head="${q.head}" data-body="${q.body}"`));
   assert.equal((result.match(/class="animal-head"/g) || []).length, 1);
   assert.equal((result.match(/class="animal-body"/g) || []).length, 1);
-  for (const stage of ['guess', 'hint', 'choices']) {
+  for (const stage of ['guess', 'hint', 'build']) {
     if (stage === 'hint') click('hint');
-    if (stage === 'choices') click('choices');
+    if (stage === 'build') click('build');
+    const bankBeforeFocus = JSON.stringify(state.wordBuild);
     for (const part of ['head', 'body']) {
       click('source-part', { sourcePart: part });
       assert.equal(state.quizStage, stage);
       assert.equal(state.answered, false);
       assert.equal(state.completed, 10);
+      assert.equal(JSON.stringify(state.wordBuild), bankBeforeFocus);
       assert.ok(quizHTML().includes(`source-result is-lit-${part}`));
-      if (stage !== 'choices') noAnswers(quizHTML());
+      if (stage !== 'build') noAnswers(quizHTML());
     }
   }
-  click('answer', { choice: String(q.choices.indexOf(q.answer)) });
+  assertExactBank('quiz', lessonRoots(q));
+  solveQuiz();
   assert.ok(!quizHTML().includes('哈哈，是老朋友！'));
 }
 state.mode = 'quiz'; state.round = 9; resetRound();
-click('choices'); click('answer', { choice: '1' });
+solveQuiz();
 assert.ok(quizHTML().includes('哈哈，是老朋友！'));
 assert.ok(!quizHTML().includes('收下我的小星星'));
 click('next');
 assert.equal(state.round, 10);
 assert.equal(state.mode, 'quiz');
 assert.equal(state.sourceFocus, '');
-console.log('Source rounds passed: IDs, source rounds, physical parts, 3 unique choices, one head/body, source highlights in all stages, no early combined name, and old-friend reveal only on round 10.');
+console.log('Source rounds passed: exact 7-root banks, original source IDs, accurate single head/body, highlight-only interactions, and no early combined answer.');
 
 assert.ok(homeHTML().includes('12 轮慢慢玩'));
 assert.ok(finishHTML().includes('收获12颗好奇心小星星'));
@@ -380,42 +493,41 @@ click('english');
 assert.equal(state.mode, 'english');
 console.log('English epilogue passed: real animal artwork, 9 recording keys, English-language playback, spelling/sentence prompts, no answer before listening, wrong-answer retry, every word once, replay, and preserved game progress.');
 
-// The nested mixer has its own guessing state and must not change lesson progress.
+// The nested mixer has its own answer bank and never changes lesson progress.
 const sources = starterSources();
 const sourceRound11 = compose(sources[3], sources[5]);
 const sourceRound12 = compose(sources[4], sources[6]);
 const lessonState = () => JSON.stringify(Object.fromEntries([
-  'round', 'completed', 'answered', 'chosen', 'feedback', 'quizStage',
+  'round', 'completed', 'answered', 'feedback', 'quizStage', 'wordBuild',
   'hintRequested', 'hintStep', 'hintAttempt', 'hintFeedback', 'sourceFocus', 'englishUnlocked',
 ].map(key => [key, state[key]])));
 const nestedState = () => JSON.stringify({
-  tree: state.nestTree?.key, stage: state.nestStage, choices: state.nestChoices,
-  chosen: state.nestChosen, feedback: state.nestFeedback, focus: state.nestFocus,
+  tree: state.nestTree?.key, stage: state.nestStage, wordBuild: state.nestWordBuild,
+  feedback: state.nestFeedback, focus: state.nestFocus,
   picker: state.nestPicker, undo: state.nestUndo.map(node => node.key),
   history: state.nestHistory.map(node => node.key),
 });
 const noNestedReveal = html => {
-  assert.ok(!html.includes('class="answer-reveal'), 'the nested answer waits for a correct choice');
+  assert.ok(!html.includes('class="answer-reveal'), 'the nested answer waits for correct composition and submission');
   assert.ok(!html.includes('class="revealed-name"'));
 };
 const noNestedSpoiler = (html = mixHTML()) => {
   noNestedReveal(html);
-  assert.equal(count(html, 'nest-answer'), 0, 'nested choices wait for a request');
-  // A one-layer cat/eagle name equals the ordinary word owl, which also appears
-  // in the rules. Longer nested answers must not appear anywhere in the markup.
+  assert.equal(count(html, 'nest-answer'), 0, 'nested complete-name choices are retired');
+  assert.equal(count(html, 'word-pick'), 0, 'nested roots wait for a request');
+  assert.equal(count(html, 'word-submit'), 0);
+  // A cat/eagle join has the same spelling as the familiar owl. Longer names
+  // must be absent from text, attributes, and the source picker before building.
   if (state.nestTree.name.length > 3) {
-    assert.ok(!html.includes(state.nestTree.name), 'the complete answer is absent from text, attributes, and source-picker cards');
+    assert.ok(!html.includes(state.nestTree.name), 'the complete nested answer is not exposed');
   }
 };
 function assertNestedGuess() {
   assert.equal(state.nestStage, 'guess');
-  assert.equal(state.nestChosen, null);
   assert.equal(state.nestFeedback, '');
   assert.equal(state.nestFocus, '');
   assert.equal(state.nestPicker, null);
-  assert.equal(state.nestChoices.length, 3);
-  assert.equal(new Set(state.nestChoices).size, 3);
-  assert.equal(state.nestChoices.filter(name => name === state.nestTree.name).length, 1);
+  assert.equal(state.nestWordBuild, null, 'a changed composition discards the old word bank');
   noNestedSpoiler();
 }
 function beginNested(tree) {
@@ -425,8 +537,12 @@ function beginNested(tree) {
   assertNestedGuess();
 }
 function solveNested() {
-  click('nest-choices');
-  click('nest-answer', { choice: String(state.nestChoices.indexOf(state.nestTree.name)) });
+  click('nest-build');
+  assertExactBank('nested', nestedRoots(state.nestTree));
+  wordClick('word-clear', 'nested');
+  selectWords('nested', nestedRoots(state.nestTree));
+  assert.equal(state.nestStage, 'build', 'filling the final slot never auto-submits');
+  wordClick('word-submit', 'nested');
   assert.equal(state.nestStage, 'revealed');
 }
 function assertNestedPicture(tree = state.nestTree) {
@@ -446,6 +562,9 @@ function nestedButton(action, attributes = {}) {
 state.mode = 'quiz'; state.round = 6; state.completed = 6; state.sound = true; resetRound();
 click('hint');
 click('hint-part', { partKind: 'head', animal: LESSONS[state.round].head });
+click('build');
+wordClick('word-pick', 'quiz', state.wordBuild.bank[0].id);
+click('hint');
 const progressBeforeNesting = lessonState();
 const savesBeforeNesting = saved.length;
 click('mix');
@@ -460,21 +579,22 @@ assertNestedPicture();
 assert.equal(lessonState(), progressBeforeNesting);
 assert.equal(saved.length, savesBeforeNesting);
 
-// Source selection can stay available before answering without printing the result's name.
-// Use a known long composition so an ordinary starter with the same flat name
-// cannot be mistaken for the current result card.
+// Source selection stays available before answering without exposing the result.
 beginNested(sourceRound12);
 for (const stage of ['guess', 'hint']) {
   if (stage === 'hint') click('nest-hint');
   click('nest-picker', { part: 'head' });
   assert.equal(state.nestPicker, 'head');
   assert.equal(state.nestStage, stage);
-  assert.ok(nestedPool().some(node => node.key === state.nestTree.key), 'the current result remains usable as a source');
+  assert.ok(nestedPool().some(node => node.key === state.nestTree.key));
   noNestedSpoiler();
   click('nest-picker-close');
   assert.equal(state.nestPicker, null);
-  click('nest-answer', { choice: String(state.nestChoices.indexOf(state.nestTree.name)) });
-  assert.equal(state.nestStage, stage, 'a forged hidden answer event cannot solve a nested game');
+  for (const action of ['nest-answer', 'nest-choices']) click(action, { choice: '0' });
+  wordClick('word-submit', 'nested');
+  wordClick('word-pick', 'nested', 'w0');
+  assert.equal(state.nestStage, stage, 'legacy/hidden word events cannot solve a nested game');
+  assert.equal(state.nestWordBuild, null);
   noNestedSpoiler();
 }
 
@@ -483,57 +603,66 @@ const beforeNestedGuessSpeech = spoken.length;
 click('nest-hint');
 assert.equal(state.nestStage, 'hint');
 noNestedSpoiler();
-click('nest-choices');
-assert.equal(state.nestStage, 'choices');
-assert.equal(count(mixHTML(), 'nest-answer'), 3);
+click('nest-build');
+assert.equal(state.nestStage, 'build');
+const nestedExpected = nestedRoots(sourceRound12);
+assertExactBank('nested', nestedExpected);
+assert.equal(nestedExpected.length, 7);
+assert.equal(count(mixHTML(), 'word-pick'), 7);
 noNestedReveal(mixHTML());
-const correctNestedChoice = state.nestChoices.indexOf(state.nestTree.name);
-const wrongNestedChoice = (correctNestedChoice + 1) % 3;
-const choicesBeforeWrong = [...state.nestChoices];
-for (const invalidChoice of ['-1', '3', 'NaN', '1.5']) {
-  click('nest-answer', { choice: invalidChoice });
-  assert.equal(state.nestChosen, null);
-  assert.equal(state.nestStage, 'choices');
-}
-click('nest-answer', { choice: String(wrongNestedChoice) });
-assert.equal(state.nestStage, 'choices');
-assert.equal(state.nestChosen, wrongNestedChoice);
+const bankBeforeInvalid = JSON.stringify(state.nestWordBuild);
+wordClick('word-pick', 'quiz', state.nestWordBuild.bank[0].id);
+wordClick('word-pick', 'nested', 'unknown-root');
+wordClick('word-return', 'nested', 'unknown-root');
+assert.equal(JSON.stringify(state.nestWordBuild), bankBeforeInvalid);
+wordClick('word-submit', 'nested');
+assert.equal(state.nestStage, 'build');
+selectWords('nested', wrongOrder(nestedExpected));
+const fullWrongBuilder = JSON.stringify(state.nestWordBuild);
+wordClick('word-submit', 'nested');
+assert.equal(state.nestStage, 'build');
 assert.ok(state.nestFeedback);
-assert.deepEqual([...state.nestChoices], choicesBeforeWrong);
-assert.equal(count(mixHTML(), 'nest-answer'), 3);
+assert.equal(JSON.stringify(state.nestWordBuild), fullWrongBuilder, 'a wrong nested answer remains editable');
 noNestedReveal(mixHTML());
 assert.ok(!spoken.slice(beforeNestedGuessSpeech).some(entry => entry.text === sourceRound12.name));
 click('nest-hint');
 noNestedSpoiler();
-click('nest-choices');
-assert.equal(state.nestChosen, null);
-assert.equal(state.nestFeedback, '');
-click('nest-answer', { choice: String(correctNestedChoice) });
-assert.equal(state.nestStage, 'revealed');
+click('nest-build');
+assert.equal(JSON.stringify(state.nestWordBuild), fullWrongBuilder, 'hints preserve the chosen root order');
+wordClick('word-undo', 'nested');
+assert.equal(state.nestWordBuild.selected.length, 6);
+const returned = state.nestWordBuild.selected[0];
+wordClick('word-return', 'nested', returned);
+assert.equal(state.nestWordBuild.selected.length, 5);
+wordClick('word-pick', 'nested', returned);
+wordClick('word-pick', 'nested', returned);
+assert.equal(state.nestWordBuild.selected.length, 6, 'duplicate taps consume one occurrence');
+solveNested();
 assert.ok(mixHTML().includes(`class="revealed-name" tabindex="-1">${sourceRound12.name}</p>`));
-assert.equal(count(mixHTML(), 'nest-answer'), 0);
+assert.equal(count(mixHTML(), 'word-pick'), 0);
 const speechAfterSolve = spoken.length;
-for (const action of ['nest-answer', 'nest-hint', 'nest-choices']) click(action, { choice: String(wrongNestedChoice) });
-assert.equal(state.nestStage, 'revealed', 'old controls cannot reopen or change a solved game');
+const solvedState = nestedState();
+for (const action of ['nest-answer', 'nest-choices', 'nest-build', 'nest-hint']) click(action, { choice: '0' });
+for (const action of ['word-pick', 'word-submit', 'word-return', 'word-undo', 'word-clear']) wordClick(action, 'nested', returned);
+assert.equal(nestedState(), solvedState, 'stale controls cannot reopen a solved nested game');
 assert.equal(spoken.length, speechAfterSolve);
 
-// Highlighting explains only which physical part was taken, in every active stage.
+// Highlighting changes only the physical part, preserving the word bank in all stages.
 beginNested(sourceRound11);
-for (const stage of ['guess', 'hint', 'choices']) {
+for (const stage of ['guess', 'hint', 'build']) {
   if (stage === 'hint') click('nest-hint');
-  if (stage === 'choices') click('nest-choices');
-  const choices = [...state.nestChoices];
+  if (stage === 'build') click('nest-build');
+  const buildBeforeFocus = JSON.stringify(state.nestWordBuild);
   for (const part of ['head', 'body']) {
     click('nest-focus', { part });
     assert.equal(state.nestStage, stage);
     assert.equal(state.nestTree, sourceRound11);
     assert.equal(state.nestFocus, part);
-    assert.equal(state.nestChosen, null);
-    assert.deepEqual([...state.nestChoices], choices);
+    assert.equal(JSON.stringify(state.nestWordBuild), buildBeforeFocus);
     assert.ok(mixHTML().includes(`source-result is-lit-${part}`));
     assert.equal(spoken.at(-1).text, part === 'head' ? QUIZ_SPEECH.sourceHead : QUIZ_SPEECH.sourceBody);
     assert.notEqual(spoken.at(-1).text, state.nestTree.name);
-    if (stage !== 'choices') noNestedSpoiler();
+    if (stage !== 'build') noNestedSpoiler();
     else noNestedReveal(mixHTML());
     assertNestedPicture();
   }
@@ -549,8 +678,9 @@ click('nest-random');
 assert.equal(state.nestTree.depth, beforeRandom.depth);
 assert.notEqual(visibleSignature(state.nestTree), visibleSignature(beforeRandom));
 assertNestedGuess();
-click('nest-choices');
-click('nest-answer', { choice: String((state.nestChoices.indexOf(state.nestTree.name) + 1) % 3) });
+click('nest-build');
+selectWords('nested', wrongOrder(nestedRoots(state.nestTree)));
+wordClick('word-submit', 'nested');
 assert.ok(state.nestFeedback);
 click('nest-focus', { part: 'head' });
 click('nest-picker', { part: 'body' });
@@ -641,7 +771,7 @@ assert.equal(nestedState(), noUndoState);
 // Disabled markup is only a UI aid: handlers must enforce both limits on their own.
 const fiveLayers = randomComposition(MAX_NESTING, { rng: () => 0 });
 beginNested(fiveLayers);
-click('nest-choices');
+click('nest-build');
 click('nest-picker', { part: 'head' });
 assert.ok(nestedButton('nest-pick', { key: fiveLayers.key }).includes(' disabled'));
 const beforeDepthLimit = nestedState();
@@ -678,30 +808,37 @@ click('nest-pick', { key: baseAnimal('owl').key });
 assert.equal(nestedState(), beforeLengthLimit);
 assert.ok(element('#toast').textContent.includes('短一点'));
 
-// New names without recordings stay silent; no device-speech fallback is requested.
+// Dynamic nested names without a recording never invoke device speech. Fixed
+// word-building cues and root words may use their own prepared audio.
 let unrecordedTree = compose(baseAnimal('eagle'), baseAnimal('eagle'));
 for (let depth = 2; depth <= MAX_NESTING; depth++) unrecordedTree = compose(baseAnimal('eagle'), unrecordedTree);
 assert.equal(Object.hasOwn(VOICE_MANIFEST.clips, unrecordedTree.name), false);
 beginNested(unrecordedTree);
 const beforeUnrecordedSpeech = spoken.length;
 const beforeUnrecordedPrepare = prepared.length;
-for (const stage of ['guess', 'hint', 'choices']) {
+for (const stage of ['guess', 'hint', 'build']) {
   if (stage === 'hint') click('nest-hint');
-  if (stage === 'choices') click('nest-choices');
+  if (stage === 'build') click('nest-build');
+  const beforeForgedSpeech = spoken.length;
   click('nest-speak', { text: unrecordedTree.name });
-  assert.equal(spoken.length, beforeUnrecordedSpeech);
+  assert.equal(spoken.length, beforeForgedSpeech);
   for (const [, text] of mixHTML().matchAll(/data-action="nest-speak" data-text="([^"]*)"/g)) {
     assert.ok(Object.hasOwn(VOICE_MANIFEST.clips, text), 'only recorded names get a speaker button');
   }
 }
-click('nest-answer', { choice: String(state.nestChoices.indexOf(unrecordedTree.name)) });
+selectWords('nested', nestedRoots(unrecordedTree));
+const speechBeforeUnrecordedSubmit = spoken.length;
+wordClick('word-submit', 'nested');
 assert.equal(state.nestStage, 'revealed');
-assert.equal(spoken.length, beforeUnrecordedSpeech, 'revealing a new name does not invoke synthetic speech');
+assert.ok(!spoken.slice(speechBeforeUnrecordedSubmit).some(entry => entry.text === unrecordedTree.name));
 click('nest-speak', { text: unrecordedTree.name });
-assert.equal(spoken.length, beforeUnrecordedSpeech);
+assert.ok(!spoken.slice(beforeUnrecordedSpeech).some(entry => entry.text === unrecordedTree.name));
 assert.ok(!mixHTML().includes(`data-text="${unrecordedTree.name}"`));
+for (const entry of spoken.slice(beforeUnrecordedSpeech)) {
+  assert.ok(Object.hasOwn(VOICE_MANIFEST.clips, entry.text), 'new long answers never fall back to unrecorded device speech');
+}
 for (const lines of prepared.slice(beforeUnrecordedPrepare)) {
-  assert.ok(lines.every(line => Object.hasOwn(VOICE_MANIFEST.clips, line)), 'nested audio preparation requests existing recordings only');
+  assert.ok(lines.every(line => Object.hasOwn(VOICE_MANIFEST.clips, line)), 'nested preparation requests recorded clips only');
 }
 
 assert.equal(lessonState(), progressBeforeNesting, 'all nested play preserves the in-progress main question and English unlock');
@@ -712,7 +849,7 @@ assert.equal(count(mixHTML(), 'part'), 6);
 click('mix-style', { style: 'nested' });
 assert.equal(state.nestTree, lastNestedTree, 'switching mixer styles preserves the current nested work');
 assert.equal(lessonState(), progressBeforeNesting);
-console.log('Nested mixer passed: independent default 2-layer game, no answer in initial/hint/picker, requested choices, retry/reveal, highlight-only source taps, random/swap/manual/promote resets, accurate single head/body, undo, forged-action limits at 5 layers/33 characters, and recorded-only audio.');
+console.log('Nested mixer passed: independent default 2-layer game, no answer in initial/hint/picker, exact root banks, explicit submit and retry/reveal, highlight-only source taps, random/swap/manual/promote resets, accurate single head/body, undo, forged-action limits at 5 layers/33 characters, and recorded-only audio.');
 
 // Identity changes affect copy and the three personal greetings, never a quiz
 // answer, a source animal's name, or the browser's saved progress identity.
