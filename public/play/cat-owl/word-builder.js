@@ -4,6 +4,7 @@ import { MAX_NESTING, MAX_NAME_LENGTH } from './nested-mix.js?v=6';
 export const ROOT_WORDS = Object.freeze(['猫', '猫头鹰', '鹰', '头']);
 const roots = new Set(ROOT_WORDS);
 const trustedBuilders = new WeakSet();
+const SINGLE_CHARACTER_MAX_DEPTH = 2;
 
 function checkedRoots(tokens, answer) {
   if (!Array.isArray(tokens) || !tokens.length || tokens.length > MAX_NAME_LENGTH
@@ -13,7 +14,13 @@ function checkedRoots(tokens, answer) {
   return tokens;
 }
 
-/** Follow the actual lesson sources: flat spelling alone loses word boundaries. */
+// Choose once for the whole question, after tracing its unmodified source roots.
+// Splitting a shallow subtree early would lose its owl word in a deeper puzzle.
+function tilesAtDepth(tokens, depth) {
+  return Object.freeze(depth <= SINGLE_CHARACTER_MAX_DEPTH ? Array.from(tokens.join('')) : tokens);
+}
+
+/** Follow the actual sources before choosing single-character or whole-word tiles. */
 export function lessonRoots(lesson, lessons = LESSONS) {
   if (!Array.isArray(lessons)) throw new TypeError('A lesson list is required.');
   const byId = new Map();
@@ -28,7 +35,7 @@ export function lessonRoots(lesson, lessons = LESSONS) {
     if (level > MAX_NESTING) throw new RangeError('Lesson sources exceed the nesting limit.');
     ancestors.add(item);
     try {
-      let tokens;
+      let tokens, depth;
       if (item.sources) {
         const from = part => {
           const source = item.sources[part];
@@ -36,15 +43,23 @@ export function lessonRoots(lesson, lessons = LESSONS) {
           if (!original || source.name !== original.answer) throw new TypeError('A source must identify the original lesson and name.');
           return visit(original, level + 1);
         };
-        tokens = [...from('head'), '头', ...from('body')];
-      } else tokens = Array.isArray(item.segments) ? [...item.segments] : null;
-      return checkedRoots(tokens, item.answer);
+        const head = from('head'), body = from('body');
+        tokens = [...head.tokens, '头', ...body.tokens];
+        depth = 1 + Math.max(head.depth, body.depth);
+      } else {
+        tokens = Array.isArray(item.segments) ? [...item.segments] : null;
+        depth = tokens?.length === 1 ? 0 : 1;
+      }
+      checkedRoots(tokens, item.answer);
+      if (depth > MAX_NESTING) throw new RangeError('Lesson sources exceed the nesting limit.');
+      return { tokens, depth };
     } finally { ancestors.delete(item); }
   }
-  return Object.freeze(visit(lesson));
+  const result = visit(lesson);
+  return tilesAtDepth(result.tokens, result.depth);
 }
 
-/** An owl leaf is one word; a cat/eagle join is three words, even with equal spelling. */
+/** Beyond two layers, retain owl leaves without merging cat/eagle source joins. */
 export function nestedRoots(tree) {
   const ancestors = new Set();
   function visit(node, level = 0) {
@@ -70,7 +85,8 @@ export function nestedRoots(tree) {
       return result;
     } finally { ancestors.delete(node); }
   }
-  return Object.freeze(visit(tree).tokens);
+  const result = visit(tree);
+  return tilesAtDepth(result.tokens, result.depth);
 }
 
 function keep(bank, selected) {

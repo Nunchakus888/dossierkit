@@ -7,7 +7,7 @@ import { ENGLISH_WORDS, englishSpeechLines } from './english-data.js?v=5';
 import { ENGLISH_VOICE_MANIFEST } from './english-voice-manifest.js?v=5';
 import { MAX_NESTING, MAX_NAME_LENGTH, compose, compositionIssue, randomComposition, starterSources } from './nested-mix.js?v=6';
 import { MAX_PLAYER_NAME_LENGTH, normalizePlayerName, readPersonalization, buildPersonalizationURL, personalizationCopy } from './personalization.js?v=8';
-import { lessonRoots, nestedRoots, createWordBuilder, placeWord, removeWord, moveWord, clearWords, canSubmit, isWordAnswer } from './word-builder.js?v=9';
+import { lessonRoots, nestedRoots, createWordBuilder, placeWord, removeWord, moveWord, clearWords, canSubmit, isWordAnswer } from './word-builder.js?v=10';
 
 const $ = (selector) => document.querySelector(selector);
 const app = $('#app');
@@ -264,6 +264,9 @@ function wordBuilderHTML(builder, scope) {
   const words = new Map(builder.bank.map(word => [word.id, word]));
   const complete = canSubmit(builder);
   const retry = scope === 'quiz' ? state.feedback : state.nestFeedback;
+  const startingTip = builder.bank.some(word => word.text === '猫头鹰')
+    ? '长名字里的“猫头鹰”合成一块，慢慢拼。'
+    : builder.bank.length === 1 ? '先用这一块，认识一位朋友。' : '这次一字一块，按顺序拼出名字。';
   return `<section class="word-builder" data-word-scope="${scope}" aria-label="用词块拼出名字">
     <div class="word-build-heading"><h2>我拼的名字</h2><p class="word-build-count" role="status" aria-live="polite">已拼 <strong>${builder.selected.length}</strong> / ${builder.bank.length} 块</p></div>
     <div class="word-answer ${retry ? 'is-retry' : ''} ${complete ? 'is-full' : ''}" role="group" aria-label="已拼的词块，点一下可以退回">
@@ -275,7 +278,7 @@ function wordBuilderHTML(builder, scope) {
       ${builder.bank.map((word, index) => { const used = builder.selected.includes(word.id); return `<button class="word-tile word-available ${used ? 'is-used' : ''}" type="button" data-action="word-pick" data-scope="${scope}" data-word-id="${word.id}" aria-label="${escapeHTML(word.text)}，词块第${index + 1}块，${used ? '已使用' : '放入答案'}"${used ? ' disabled' : ''}><span>${escapeHTML(word.text)}</span><small aria-hidden="true">${pronunciation[word.text]}</small></button>`; }).join('')}
     </div>
     <button class="primary-button word-submit" type="button" data-action="word-submit" data-scope="${scope}"${complete ? '' : ' disabled'}>${icon('check')}检查答案</button>
-    ${!complete ? `<p class="word-build-tip">${builder.selected.length ? `还剩 ${builder.bank.length - builder.selected.length} 块，接着拼吧。` : builder.bank.length === 1 ? '先用这一块，认识一位朋友。' : '先想好名字，再一块一块拼起来。'}</p>` : '<p class="word-build-tip">都放好啦！读一遍，再检查。</p>'}
+    ${!complete ? `<p class="word-build-tip">${builder.selected.length ? `还剩 ${builder.bank.length - builder.selected.length} 块，接着拼吧。` : startingTip}</p>` : '<p class="word-build-tip">都放好啦！读一遍，再检查。</p>'}
   </section>`;
 }
 function handleWordAction(action, button) {

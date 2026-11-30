@@ -145,6 +145,8 @@ for (let round = 0; round < LESSONS.length; round++) {
   html = quizHTML();
   assert.equal(state.quizStage, 'build');
   assertExactBank('quiz', expected);
+  assert.ok(state.wordBuild.bank.every(word => word.text.length === 1), 'the twelve zero-to-two-layer lessons all split owl into characters');
+  assert.equal(state.wordBuild.bank.length, [...question.answer].length);
   assert.equal(count(html, 'word-pick'), expected.length);
   assert.equal(count(html, 'answer'), 0);
   noReveal(html);
@@ -221,7 +223,7 @@ const arrow = key => element('#app').listeners.keydown({
 });
 arrow('ArrowRight');
 assert.equal(preventedMove, true);
-assert.deepEqual([...state.wordBuild.selected], [orderedIds[1], orderedIds[0], orderedIds[2]]);
+assert.deepEqual([...state.wordBuild.selected], [orderedIds[1], orderedIds[0], ...orderedIds.slice(2)]);
 assert.equal(state.wordBuild.bank, orderedBank);
 assert.equal(state.answered, false);
 arrow('ArrowLeft');
@@ -340,7 +342,8 @@ for (const round of [10, 11]) {
     assert.equal(q[part], source[part]);
   }
   assert.equal(q.answer, q.sources.head.name + '头' + q.sources.body.name);
-  assert.equal(lessonRoots(q).length, 7, 'source names preserve semantic roots across joining boundaries');
+  assert.equal(lessonRoots(q).length, round === 10 ? 9 : 11, 'two-layer source names are split into individual characters');
+  assert.ok(lessonRoots(q).every(word => word.length === 1));
   let html = quizHTML();
   noAnswers(html);
   assert.ok(!html.includes(q.answer));
@@ -378,7 +381,7 @@ click('next');
 assert.equal(state.round, 10);
 assert.equal(state.mode, 'quiz');
 assert.equal(state.sourceFocus, '');
-console.log('Source rounds passed: exact 7-root banks, original source IDs, accurate single head/body, highlight-only interactions, and no early combined answer.');
+console.log('Source rounds passed: exact 9/11-character banks, original source IDs, accurate single head/body, highlight-only interactions, and no early combined answer.');
 
 assert.ok(homeHTML().includes('12 轮慢慢玩'));
 assert.ok(finishHTML().includes('收获12颗好奇心小星星'));
@@ -579,6 +582,25 @@ assertNestedPicture();
 assert.equal(lessonState(), progressBeforeNesting);
 assert.equal(saved.length, savesBeforeNesting);
 
+// Crossing the two-layer boundary rebuilds the bank for the whole question;
+// undo must bring back single characters rather than reuse compact roots.
+beginNested(sourceRound12);
+click('nest-build');
+assertExactBank('nested', ['猫', '头', '猫', '头', '鹰', '头', '猫', '头', '鹰', '头', '猫']);
+wordClick('word-pick', 'nested', state.nestWordBuild.bank[0].id);
+click('nest-promote', { part: 'head' });
+assert.equal(state.nestTree.depth, 3);
+assertNestedGuess();
+click('nest-build');
+assertExactBank('nested', ['猫', '头', '猫头鹰', '头', '猫头鹰', '头', '猫', '头', '猫头鹰', '头', '猫']);
+assert.equal(state.nestWordBuild.bank.filter(word => word.text === '猫头鹰').length, 3, 'owl leaves stay compact on both the deep and shallow source branches');
+click('nest-undo');
+assert.equal(state.nestTree, sourceRound12);
+assertNestedGuess();
+click('nest-build');
+assertExactBank('nested', ['猫', '头', '猫', '头', '鹰', '头', '猫', '头', '鹰', '头', '猫']);
+assert.ok(state.nestWordBuild.bank.every(word => word.text.length === 1));
+
 // Source selection stays available before answering without exposing the result.
 beginNested(sourceRound12);
 for (const stage of ['guess', 'hint']) {
@@ -607,8 +629,8 @@ click('nest-build');
 assert.equal(state.nestStage, 'build');
 const nestedExpected = nestedRoots(sourceRound12);
 assertExactBank('nested', nestedExpected);
-assert.equal(nestedExpected.length, 7);
-assert.equal(count(mixHTML(), 'word-pick'), 7);
+assert.equal(nestedExpected.length, 11);
+assert.equal(count(mixHTML(), 'word-pick'), 11);
 noNestedReveal(mixHTML());
 const bankBeforeInvalid = JSON.stringify(state.nestWordBuild);
 wordClick('word-pick', 'quiz', state.nestWordBuild.bank[0].id);
@@ -630,13 +652,13 @@ noNestedSpoiler();
 click('nest-build');
 assert.equal(JSON.stringify(state.nestWordBuild), fullWrongBuilder, 'hints preserve the chosen root order');
 wordClick('word-undo', 'nested');
-assert.equal(state.nestWordBuild.selected.length, 6);
+assert.equal(state.nestWordBuild.selected.length, nestedExpected.length - 1);
 const returned = state.nestWordBuild.selected[0];
 wordClick('word-return', 'nested', returned);
-assert.equal(state.nestWordBuild.selected.length, 5);
+assert.equal(state.nestWordBuild.selected.length, nestedExpected.length - 2);
 wordClick('word-pick', 'nested', returned);
 wordClick('word-pick', 'nested', returned);
-assert.equal(state.nestWordBuild.selected.length, 6, 'duplicate taps consume one occurrence');
+assert.equal(state.nestWordBuild.selected.length, nestedExpected.length - 1, 'duplicate taps consume one occurrence');
 solveNested();
 assert.ok(mixHTML().includes(`class="revealed-name" tabindex="-1">${sourceRound12.name}</p>`));
 assert.equal(count(mixHTML(), 'word-pick'), 0);

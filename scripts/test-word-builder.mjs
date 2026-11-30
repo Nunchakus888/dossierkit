@@ -32,13 +32,13 @@ function solve(builder, tokens) {
 }
 const sorted = words => [...words].sort();
 
-test('all twelve lessons receive exactly their semantic roots, including repeated connectors', () => {
+test('all twelve zero-to-two-layer lessons use exact single-character tiles', () => {
   const expected = [
-    ['猫'], ['猫头鹰'], ['鹰'], ['鹰', '头', '猫'], ['猫', '头', '猫头鹰'],
-    ['鹰', '头', '猫头鹰'], ['猫头鹰', '头', '猫'], ['猫头鹰', '头', '鹰'],
-    ['猫头鹰', '头', '猫头鹰'], ['猫'],
-    ['鹰', '头', '猫', '头', '鹰', '头', '猫头鹰'],
-    ['猫', '头', '猫头鹰', '头', '猫头鹰', '头', '猫'],
+    ['猫'], ['猫', '头', '鹰'], ['鹰'], ['鹰', '头', '猫'], ['猫', '头', '猫', '头', '鹰'],
+    ['鹰', '头', '猫', '头', '鹰'], ['猫', '头', '鹰', '头', '猫'], ['猫', '头', '鹰', '头', '鹰'],
+    ['猫', '头', '鹰', '头', '猫', '头', '鹰'], ['猫'],
+    ['鹰', '头', '猫', '头', '鹰', '头', '猫', '头', '鹰'],
+    ['猫', '头', '猫', '头', '鹰', '头', '猫', '头', '鹰', '头', '猫'],
   ];
   assert.equal(LESSONS.length, expected.length);
   for (const [index, lesson] of LESSONS.entries()) {
@@ -54,30 +54,64 @@ test('all twelve lessons receive exactly their semantic roots, including repeate
   }
 });
 
-test('atomic owl and an imaginary cat-head/eagle-body retain different word banks', () => {
+test('the two-to-three-layer boundary changes the whole bank while preserving actual owl sources', () => {
   const owl = baseAnimal('owl');
   const imaginary = compose(baseAnimal('cat'), baseAnimal('eagle'));
   assert.equal(owl.name, imaginary.name);
-  assert.deepEqual(nestedRoots(owl), ['猫头鹰']);
+  assert.deepEqual(nestedRoots(owl), ['猫', '头', '鹰']);
   assert.deepEqual(nestedRoots(imaginary), ['猫', '头', '鹰']);
   const outer = compose(imaginary, owl);
-  assert.deepEqual(nestedRoots(outer), ['猫', '头', '鹰', '头', '猫头鹰']);
+  assert.equal(outer.depth, 2);
+  assert.deepEqual(nestedRoots(outer), ['猫', '头', '鹰', '头', '猫', '头', '鹰']);
   assert.equal(nestedRoots(outer).join(''), outer.name);
+
+  const three = compose(outer, owl);
+  const four = compose(owl, three);
+  const five = compose(four, baseAnimal('cat'));
+  const cases = [
+    [three, 3, ['猫', '头', '鹰', '头', '猫头鹰', '头', '猫头鹰']],
+    [four, 4, ['猫头鹰', '头', '猫', '头', '鹰', '头', '猫头鹰', '头', '猫头鹰']],
+    [five, 5, ['猫头鹰', '头', '猫', '头', '鹰', '头', '猫头鹰', '头', '猫头鹰', '头', '猫']],
+  ];
+  for (const [tree, depth, expected] of cases) {
+    assert.equal(tree.depth, depth);
+    assert.deepEqual(nestedRoots(tree), expected, 'all real owl leaves use whole tiles, including leaves on shallow branches');
+    assert.equal(expected.join(''), tree.name);
+    assert.ok(expected.length < tree.name.length);
+  }
 });
 
-test('five-layer trees keep every leaf and every connector without extra roots', () => {
+test('a lesson sourced from two earlier layers uses compact roots at its third layer', () => {
+  const source = LESSONS[10], owl = LESSONS[1];
+  const three = {
+    id: 'test-third-layer', answer: `${source.answer}头${owl.answer}`,
+    sources: { head: { id: source.id, name: source.answer }, body: { id: owl.id, name: owl.answer } },
+  };
+  assert.deepEqual(lessonRoots(three, [...LESSONS, three]), ['鹰', '头', '猫', '头', '鹰', '头', '猫头鹰', '头', '猫头鹰']);
+  assert.deepEqual(lessonRoots(source), ['鹰', '头', '猫', '头', '鹰', '头', '猫', '头', '鹰'], 'reading a deeper lesson does not change the original two-layer bank');
+});
+
+test('one-to-five-layer random trees keep exact multiplicities under the whole-question policy', () => {
   function inspect(node) {
-    if (node.kind === 'animal') return { leaves: 1, joins: 0 };
+    if (node.kind === 'animal') return { leaves: 1, joins: 0, owls: node.animal === 'owl' ? 1 : 0 };
     const head = inspect(node.headSource), body = inspect(node.bodySource);
-    return { leaves: head.leaves + body.leaves, joins: head.joins + body.joins + 1 };
+    return { leaves: head.leaves + body.leaves, joins: head.joins + body.joins + 1, owls: head.owls + body.owls };
   }
   for (let depth = 1; depth <= MAX_NESTING; depth++) {
     for (let seed = 0; seed < 30; seed++) {
       const tree = randomComposition(depth, { rng: seeded(seed) });
       const tokens = nestedRoots(tree);
       const count = inspect(tree);
-      assert.equal(tokens.length, count.leaves + count.joins);
-      assert.equal(tokens.filter(word => word === '头').length, count.joins);
+      if (depth <= 2) {
+        assert.deepEqual(tokens, [...tree.name]);
+        assert.equal(tokens.length, count.leaves + count.joins + count.owls * 2);
+        assert.equal(tokens.filter(word => word === '猫头鹰').length, 0);
+        assert.equal(tokens.filter(word => word === '头').length, count.joins + count.owls);
+      } else {
+        assert.equal(tokens.length, count.leaves + count.joins);
+        assert.equal(tokens.filter(word => word === '猫头鹰').length, count.owls);
+        assert.equal(tokens.filter(word => word === '头').length, count.joins);
+      }
       assert.equal(tokens.join(''), tree.name);
       assert.ok(tokens.every(word => ROOT_WORDS.includes(word)));
       assert.ok(tokens.length <= 33);
