@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <title>AI 写代码之后：验证证据连接代码变更与可靠交付</title>
+  <desc>深色背景上，代码差异经由一道青绿色验证环形成带勾的交付记录，表达审查、验证与责任之间的连接。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101c2c"/>
+      <stop offset="1" stop-color="#172c3b"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7ae4c7"/>
+      <stop offset="1" stop-color="#2d9f99"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <path d="M690 65 L1137 65 L1137 565 L690 565" fill="none" stroke="#284051" stroke-width="1"/>
+  <circle cx="955" cy="305" r="188" fill="none" stroke="#223e4b" stroke-width="1"/>
+  <circle cx="955" cy="305" r="156" fill="none" stroke="#284b57" stroke-width="1"/>
+  <g>
+    <text font-family="Noto Sans CJK SC, sans-serif" x="74" y="105" fill="#7ae4c7" font-size="20" letter-spacing="3">ENGINEERING NOTES</text>
+    <text font-family="Noto Sans CJK SC, sans-serif" x="70" y="220" fill="#f1f5f8" font-size="63" font-weight="700">AI 写代码之后</text>
+    <text font-family="Noto Sans CJK SC, sans-serif" x="74" y="294" fill="#dae4eb" font-size="34" font-weight="500">把 Code Review 变成</text>
+    <text font-family="Noto Sans CJK SC, sans-serif" x="74" y="346" fill="#dae4eb" font-size="34" font-weight="500">可验证的交付系统</text>
+    <rect x="74" y="393" width="64" height="4" rx="2" fill="#7ae4c7"/>
+    <text font-family="Noto Sans CJK SC, sans-serif" x="74" y="446" fill="#a7b9c6" font-size="22">证据 · 收敛 · 恢复</text>
+    <text font-family="Noto Sans CJK SC, sans-serif" x="74" y="548" fill="#8196a7" font-size="18">Claude Code 团队审查实践精读</text>
+    <g transform="translate(738 220)">
+      <rect x="0" y="0" width="155" height="160" rx="14" fill="#1b3042" stroke="#486174" stroke-width="2"/>
+      <circle cx="22" cy="22" r="4" fill="#7ae4c7"/>
+      <circle cx="37" cy="22" r="4" fill="#486174"/>
+      <circle cx="52" cy="22" r="4" fill="#486174"/>
+      <path d="M20 49 H134" stroke="#486174" stroke-width="2"/>
+      <path d="M25 74 H80 M25 96 H119 M25 118 H100 M25 140 H72" stroke="#6c8899" stroke-width="5" stroke-linecap="round"/>
+      <path d="M85 74 H127 M105 118 H127" stroke="#7ae4c7" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <path d="M888 298 H1010" fill="none" stroke="#7ae4c7" stroke-width="4"/>
+    <circle cx="949" cy="299" r="50" fill="#152d3a" stroke="url(#ring)" stroke-width="7"/>
+    <path d="M931 298 L944 312 L968 285" fill="none" stroke="#a4f3d7" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <g transform="translate(1009 231)">
+      <rect width="110" height="136" rx="13" fill="#26463f" stroke="#7ae4c7" stroke-width="2"/>
+      <path d="M22 37 H69 M22 61 H85 M22 85 H73" fill="none" stroke="#9ac9bb" stroke-width="5" stroke-linecap="round"/>
+      <path d="M67 109 L78 120 L94 99" fill="none" stroke="#9ff2d3" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <text font-family="Noto Sans CJK SC, sans-serif" x="949" y="444" text-anchor="middle" fill="#a7b9c6" font-size="20">每份修改，都有可复核的依据</text>
+  </g>
+</svg>
